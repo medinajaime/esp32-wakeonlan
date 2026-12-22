@@ -73,6 +73,11 @@ function Escape-KconfigString {
     return ($escaped -replace '"', '\"')
 }
 
+function Unescape-KconfigString {
+    param([string]$Value)
+    return ($Value -replace '\\(.)', '$1')
+}
+
 function Find-EspIdfExport {
     $candidates = @()
 
@@ -199,29 +204,40 @@ function Get-SerialPorts {
     return @($ports)
 }
 
-function Read-Required {
-    param([string]$Prompt)
-
-    do {
-        $value = Read-Host $Prompt
-        if (-not [string]::IsNullOrWhiteSpace($value)) {
-            return $value.Trim()
-        }
-        Write-Warn "This value is required."
-    } while ($true)
-}
-
 function Read-Default {
     param(
         [string]$Prompt,
         [string]$Default
     )
 
-    $value = Read-Host "$Prompt [$Default]"
+    $label = $Prompt
+    if ($Default) {
+        $label = "$Prompt [$Default]"
+    }
+
+    $value = Read-Host $label
     if ([string]::IsNullOrWhiteSpace($value)) {
         return $Default
     }
     return $value.Trim()
+}
+
+function Read-Secret {
+    param(
+        [string]$Prompt,
+        [string]$Saved
+    )
+
+    $label = $Prompt
+    if ($Saved) {
+        $label = "$Prompt [keep saved]"
+    }
+
+    $value = ConvertTo-PlainText (Read-Host $label -AsSecureString)
+    if ([string]::IsNullOrEmpty($value)) {
+        return $Saved
+    }
+    return $value
 }
 
 function Assert-ProjectRoot {
@@ -234,48 +250,110 @@ function Assert-ProjectRoot {
     }
 }
 
-function Write-TempConfig {
-    param(
-        [string]$WifiSsid,
-        [string]$WifiPassword,
-        [string]$TailscaleAuthKey,
-        [string]$TargetMac,
-        [string]$DeviceName,
-        [int]$ListenPort,
-        [string]$BroadcastIp
-    )
+# Settings live in sdkconfig, which ESP-IDF needs anyway, so a rerun can reuse
+# them without a second copy of the WiFi password and auth key.
+function Get-SavedSettings {
+    $settings = @{
+        WIFI_SSID          = ""
+        WIFI_PASSWORD      = ""
+        TAILSCALE_AUTH_KEY = ""
+        TARGET_MAC         = ""
+        DEVICE_NAME        = "esp32-wol"
+        LISTEN_PORT        = "9999"
+        BROADCAST_IP       = "255.255.255.255"
+        IsSaved            = $false
+    }
 
-    $path = Join-Path ([IO.Path]::GetTempPath()) ("wol_config_{0}.defaults" -f ([Guid]::NewGuid().ToString("N")))
-    $lines = @(
-        'CONFIG_WOL_WIFI_SSID="{0}"' -f (Escape-KconfigString $WifiSsid),
-        'CONFIG_WOL_WIFI_PASSWORD="{0}"' -f (Escape-KconfigString $WifiPassword),
-        'CONFIG_WOL_TAILSCALE_AUTH_KEY="{0}"' -f (Escape-KconfigString $TailscaleAuthKey),
-        'CONFIG_WOL_TARGET_MAC="{0}"' -f (Escape-KconfigString $TargetMac),
-        'CONFIG_WOL_DEVICE_NAME="{0}"' -f (Escape-KconfigString $DeviceName),
-        'CONFIG_WOL_LISTEN_PORT={0}' -f $ListenPort,
-        'CONFIG_WOL_BROADCAST_IP="{0}"' -f (Escape-KconfigString $BroadcastIp)
-    )
+    $path = Join-Path $ProjectRoot "sdkconfig"
+    if (-not (Test-Path $path)) {
+        return $settings
+    }
 
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [IO.File]::WriteAllText($path, (($lines -join [Environment]::NewLine) + [Environment]::NewLine), $utf8NoBom)
-    return $path
+    $saved = @{}
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+        if ($line -match '^CONFIG_WOL_([A-Z_]+)="(.*)"$') {
+            $saved[$Matches[1]] = Unescape-KconfigString $Matches[2]
+        }
+        elseif ($line -match '^CONFIG_WOL_([A-Z_]+)=(\d+)$') {
+            $saved[$Matches[1]] = $Matches[2]
+        }
+    }
+
+    # Placeholders from Kconfig mean setup was never completed
+    $key = $saved["TAILSCALE_AUTH_KEY"]
+    if (-not $key -or $key -like "tskey-auth-XXXX*") {
+        return $settings
+    }
+
+    foreach ($name in $saved.Keys) {
+        $settings[$name] = $saved[$name]
+    }
+    $settings.IsSaved = $true
+    return $settings
 }
 
-function Invoke-IdfWithDefaults {
-    param(
-        [string]$UserConfig,
-        [string[]]$IdfArguments,
-        [string]$FailureMessage
-    )
+# Only the settings are written: ESP-IDF fills in the rest from sdkconfig.defaults.
+function Save-Settings {
+    param([hashtable]$Settings)
 
-    $oldDefaults = $env:SDKCONFIG_DEFAULTS
-    try {
-        $env:SDKCONFIG_DEFAULTS = "sdkconfig.defaults;$UserConfig"
-        Invoke-External -Command "idf.py" -Arguments $IdfArguments -FailureMessage $FailureMessage
+    $lines = @()
+    foreach ($name in "WIFI_SSID", "WIFI_PASSWORD", "TAILSCALE_AUTH_KEY", "TARGET_MAC", "DEVICE_NAME", "BROADCAST_IP") {
+        $lines += 'CONFIG_WOL_{0}="{1}"' -f $name, (Escape-KconfigString $Settings[$name])
     }
-    finally {
-        $env:SDKCONFIG_DEFAULTS = $oldDefaults
+    $lines += 'CONFIG_WOL_LISTEN_PORT={0}' -f $Settings.LISTEN_PORT
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText((Join-Path $ProjectRoot "sdkconfig"), (($lines -join "`n") + "`n"), $utf8NoBom)
+}
+
+function Read-Settings {
+    param([hashtable]$Settings)
+
+    $oldSsid = $Settings.WIFI_SSID
+    $Settings.WIFI_SSID = Read-Default "  WiFi SSID" $Settings.WIFI_SSID
+    if ($Settings.WIFI_SSID -cne $oldSsid) {
+        $Settings.WIFI_PASSWORD = ""
     }
+    $Settings.WIFI_PASSWORD = Read-Secret "  WiFi password" $Settings.WIFI_PASSWORD
+    Write-Info "Get an auth key at https://login.tailscale.com/admin/settings/keys"
+    $Settings.TAILSCALE_AUTH_KEY = (Read-Secret "  Tailscale auth key" $Settings.TAILSCALE_AUTH_KEY).Trim()
+    $Settings.TARGET_MAC = Read-Default "  Target PC MAC address" $Settings.TARGET_MAC
+    $Settings.DEVICE_NAME = Read-Default "  Device name" $Settings.DEVICE_NAME
+    $Settings.LISTEN_PORT = Read-Default "  Listen port" $Settings.LISTEN_PORT
+    $Settings.BROADCAST_IP = Read-Default "  Broadcast IP" $Settings.BROADCAST_IP
+}
+
+function Test-Settings {
+    param([hashtable]$Settings)
+
+    $valid = $true
+    if ([string]::IsNullOrWhiteSpace($Settings.WIFI_SSID)) {
+        Write-Err "WiFi SSID cannot be empty."
+        $valid = $false
+    }
+    if ([string]::IsNullOrWhiteSpace($Settings.TAILSCALE_AUTH_KEY)) {
+        Write-Err "Tailscale auth key cannot be empty."
+        $valid = $false
+    }
+    if ($Settings.TARGET_MAC -notmatch '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$') {
+        Write-Err "Invalid MAC address: '$($Settings.TARGET_MAC)' (expected format: AA:BB:CC:DD:EE:FF)."
+        $valid = $false
+    }
+    if ($Settings.LISTEN_PORT -notmatch '^[1-9][0-9]{3,4}$' -or [int]$Settings.LISTEN_PORT -lt 1024 -or [int]$Settings.LISTEN_PORT -gt 65535) {
+        Write-Err "Listen port must be a number between 1024 and 65535."
+        $valid = $false
+    }
+    return $valid
+}
+
+function Show-Settings {
+    param([hashtable]$Settings)
+
+    Write-Info "WiFi SSID     : $($Settings.WIFI_SSID)"
+    Write-Info "Target MAC    : $($Settings.TARGET_MAC)"
+    Write-Info "Device name   : $($Settings.DEVICE_NAME)"
+    Write-Info "Listen port   : $($Settings.LISTEN_PORT)"
+    Write-Info "Broadcast IP  : $($Settings.BROADCAST_IP)"
 }
 
 try {
@@ -322,32 +400,24 @@ try {
     Write-Host ""
     Write-Host "Configuration" -ForegroundColor Cyan
 
-    $wifiSsid = Read-Required "  WiFi SSID"
-    $wifiPasswordSecure = Read-Host "  WiFi Password" -AsSecureString
-    $wifiPassword = ConvertTo-PlainText $wifiPasswordSecure
-
-    $tailscaleKeySecure = Read-Host "  Tailscale Auth Key" -AsSecureString
-    $tailscaleKey = ConvertTo-PlainText $tailscaleKeySecure
-    if ([string]::IsNullOrWhiteSpace($tailscaleKey)) {
-        throw "Tailscale auth key cannot be empty."
+    $settings = Get-SavedSettings
+    $useSaved = $false
+    if ($settings.IsSaved) {
+        Write-Host "Saved settings from the last run:"
+        Show-Settings $settings
+        $useSaved = (Read-Host "Use these settings? [Y/n]") -notmatch '^\s*n'
+        Write-Host ""
     }
 
-    Write-Info "Get a key at https://login.tailscale.com/admin/settings/keys"
-
-    $targetMac = Read-Required "  Target PC MAC address"
-    if ($targetMac -notmatch '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$') {
-        throw "Invalid MAC address: '$targetMac' (expected format: AA:BB:CC:DD:EE:FF)."
+    if (-not $useSaved) {
+        Read-Settings $settings
+    }
+    while (-not (Test-Settings $settings)) {
+        Write-Host ""
+        Read-Settings $settings
     }
 
-    $deviceName = Read-Default "  Device name" "esp32-wol"
-    $listenPortText = Read-Default "  Listen port" "9999"
-    $broadcastIp = Read-Default "  Broadcast IP" "255.255.255.255"
     $serialPort = Read-Default "  Serial port" $defaultPort
-
-    $listenPort = 0
-    if (-not [int]::TryParse($listenPortText, [ref]$listenPort) -or $listenPort -lt 1024 -or $listenPort -gt 65535) {
-        throw "Listen port must be a number between 1024 and 65535."
-    }
 
     if ($ports.Count -gt 0 -and ($ports.Port -notcontains $serialPort)) {
         Write-Warn "Serial port $serialPort was not in the detected list. Continuing anyway."
@@ -355,37 +425,25 @@ try {
 
     Write-Host ""
     Write-Host "Summary" -ForegroundColor Cyan
-    Write-Info "WiFi SSID     : $wifiSsid"
-    Write-Info "Target MAC    : $targetMac"
-    Write-Info "Device name   : $deviceName"
-    Write-Info "Listen port   : $listenPort"
-    Write-Info "Broadcast IP  : $broadcastIp"
+    Show-Settings $settings
     Write-Info "Serial port   : $serialPort"
 
-    $userConfig = Write-TempConfig `
-        -WifiSsid $wifiSsid `
-        -WifiPassword $wifiPassword `
-        -TailscaleAuthKey $tailscaleKey `
-        -TargetMac $targetMac `
-        -DeviceName $deviceName `
-        -ListenPort $listenPort `
-        -BroadcastIp $broadcastIp
+    Save-Settings $settings
 
     try {
-        Remove-Item -Path "sdkconfig", "sdkconfig.old" -Force -ErrorAction SilentlyContinue
-
         Write-Host ""
         Write-Host "Building firmware..." -ForegroundColor Cyan
-        Invoke-IdfWithDefaults -UserConfig $userConfig -IdfArguments @("build") -FailureMessage "idf.py build failed"
+        Invoke-External -Command "idf.py" -Arguments @("build") -FailureMessage "idf.py build failed"
         Write-Ok "Build complete"
 
         Write-Host ""
         Write-Host "Flashing to $serialPort..." -ForegroundColor Cyan
-        Invoke-IdfWithDefaults -UserConfig $userConfig -IdfArguments @("flash", "-p", $serialPort) -FailureMessage "idf.py flash failed"
+        Invoke-External -Command "idf.py" -Arguments @("flash", "-p", $serialPort) -FailureMessage "idf.py flash failed"
         Write-Ok "Flash complete"
     }
     catch {
         Write-Err $_.Exception.Message
+        Write-Host "Your settings are saved, so you can rerun setup.ps1 after fixing it."
         Write-Host ""
         Write-Host "If the build failed inside ESP-IDF's mbedtls component, repair the ESP-IDF install:" -ForegroundColor Yellow
         Write-Host "  cd `$env:IDF_PATH"
@@ -395,11 +453,6 @@ try {
         Write-Host ""
         throw
     }
-    finally {
-        if ($userConfig -and (Test-Path $userConfig)) {
-            Remove-Item $userConfig -Force -ErrorAction SilentlyContinue
-        }
-    }
 
     Write-Host ""
     Write-Host "Done! ESP32 flashed successfully." -ForegroundColor Green
@@ -408,7 +461,7 @@ try {
     Write-Host "  idf.py monitor -p $serialPort" -ForegroundColor Cyan
     Write-Host ""
     Write-Host "Then wake your PC from any Tailscale peer by sending UDP traffic to:"
-    Write-Host "  <esp32-tailscale-ip>:$listenPort" -ForegroundColor Cyan
+    Write-Host "  <esp32-tailscale-ip>:$($settings.LISTEN_PORT)" -ForegroundColor Cyan
 }
 catch {
     Write-Host ""
