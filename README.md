@@ -100,6 +100,10 @@ Both setup scripts prompt for the same firmware settings:
 | `WOL_LISTEN_PORT` | `9999` | UDP trigger port |
 | `WOL_BROADCAST_IP` | `255.255.255.255` | LAN broadcast address |
 
+The Linux script keeps these in `sdkconfig` and offers to reuse them the next
+time you run it. That file is gitignored, but it holds your WiFi password and
+auth key in plain text, so don't share it.
+
 You can also change these later with:
 
 ```bash
@@ -243,8 +247,8 @@ port manually, such as `COM3`.
 
 ### Stale `sdkconfig`
 
-Both setup scripts remove `sdkconfig` and `sdkconfig.old` before building so the
-temporary guided configuration is applied cleanly.
+Both setup scripts replace `sdkconfig` before building. Options you changed in
+menuconfig, other than the settings above, go back to `sdkconfig.defaults`.
 
 ## Known Limitations
 

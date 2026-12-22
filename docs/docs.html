@@ -495,7 +495,7 @@ WakeOnLan=magic</code></pre>
       <li>Sources <code>export.sh</code> to activate the IDF environment</li>
       <li>Prompts interactively for all required settings (passwords are hidden)</li>
       <li>Validates the MAC address format</li>
-      <li>Generates a temporary config file and builds with <code>SDKCONFIG_DEFAULTS</code></li>
+      <li>Saves your settings in <code>sdkconfig</code> so a rerun can reuse them, then builds</li>
       <li>Flashes to the connected ESP32 and optionally opens the serial monitor</li>
     </ol>
 
