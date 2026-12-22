@@ -41,7 +41,7 @@ install_linux_packages() {
   case "$(uname -s 2>/dev/null || echo unknown)" in
     Linux*) ;;
     *)
-      warn "Automatic package installation is only supported on Linux. Install git and Python manually, then rerun setup.sh."
+      warn "Automatic package installation is only supported on Linux. Install git, Python, and CMake manually, then rerun setup.sh."
       return 1
       ;;
   esac
@@ -61,11 +61,16 @@ install_linux_packages() {
   fi
 }
 
-ensure_bootstrap_tools() {
-  local missing=()
-  for tool in git python3; do
+find_missing_tools() {
+  missing=()
+  for tool in "$@"; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
   done
+}
+
+ensure_required_tools() {
+  local missing
+  find_missing_tools "$@"
 
   if [[ ${#missing[@]} -eq 0 ]]; then
     return 0
@@ -73,15 +78,37 @@ ensure_bootstrap_tools() {
 
   warn "Missing required setup tools: ${missing[*]}"
   if confirm "Install common ESP-IDF Linux prerequisites now?"; then
-    install_linux_packages
-  else
-    die "Install ${missing[*]} and rerun setup.sh."
+    install_linux_packages || true
+    find_missing_tools "$@"
   fi
+  [[ ${#missing[@]} -eq 0 ]] || die "Install ${missing[*]} and rerun setup.sh."
+}
+
+# Fail early if the serial port exists but this user cannot open it.
+check_serial_port() {
+  local port="$1" perms group
+  if [[ ! -e "$port" ]]; then
+    warn "Serial port $port not found. Plug in the ESP32 before flashing starts."
+    return 0
+  fi
+  [[ -r "$port" && -w "$port" ]] && return 0
+
+  err "You don't have permission to use $port."
+  read -r perms _ _ group _ < <(ls -ldL "$port")
+  if [[ "${perms:4:2}" != rw || "$group" == root ]]; then
+    info "Allow access until it is unplugged:  sudo chmod a+rw $port"
+    info "Then rerun setup.sh."
+  elif id -nG "$(id -un)" | tr ' ' '\n' | grep -qx "$group"; then
+    info "You are in the '$group' group, but this login doesn't have it yet."
+    info "Log out, log back in, and rerun setup.sh."
+  else
+    info "Add yourself to the '$group' group:  sudo usermod -aG $group $(id -un)"
+    info "Then log out, log back in, and rerun setup.sh."
+  fi
+  exit 1
 }
 
 install_idf_from_source() {
-  ensure_bootstrap_tools
-
   if [[ -d "$IDF_INSTALL_DIR/.git" ]]; then
     warn "ESP-IDF checkout exists at $IDF_INSTALL_DIR but export.sh was not found."
     if confirm "Update and repair this ESP-IDF checkout?"; then
@@ -126,6 +153,8 @@ echo ""
   die "Vendored Tailscale library not found in lib/tailscale/. Is the repo intact?"
 ok "Project layout verified"
 
+ensure_required_tools git python3
+
 find_idf() {
   for path in "${IDF_PATH:-}" "$HOME/esp/esp-idf" "$HOME/esp-idf" "/opt/esp-idf"; do
     [[ -f "$path/export.sh" ]] && echo "$path" && return 0
@@ -135,17 +164,33 @@ find_idf() {
 
 IDF_FOUND=$(find_idf) || {
   err "ESP-IDF not found."
+  ensure_required_tools cmake
   install_idf_from_source
   IDF_FOUND=$(find_idf) || die "ESP-IDF install finished, but export.sh was not found. Check $IDF_INSTALL_DIR and rerun setup.sh."
 }
 ok "ESP-IDF found at: $IDF_FOUND"
 
+EXPORT_LOG=$(mktemp)
 # shellcheck disable=SC1091
-source "$IDF_FOUND/export.sh" > /dev/null 2>&1
+if ! source "$IDF_FOUND/export.sh" > "$EXPORT_LOG" 2>&1 || ! command -v idf.py >/dev/null 2>&1; then
+  cat "$EXPORT_LOG" >&2
+  rm -f "$EXPORT_LOG"
+  die "Could not activate ESP-IDF at $IDF_FOUND."
+fi
+rm -f "$EXPORT_LOG"
 ok "ESP-IDF environment activated"
+
+# Checked after activation because ESP-IDF can provide its own cmake
+ensure_required_tools cmake
+ok "Required tools found"
 
 echo ""
 echo -e "${BOLD}Configuration${RESET}"
+echo ""
+
+read -r  -p "  Serial port    [/dev/ttyUSB0]    : " PORT
+PORT=${PORT:-/dev/ttyUSB0}
+check_serial_port "$PORT"
 echo ""
 
 read -r  -p "  WiFi SSID               : " WIFI_SSID
@@ -160,12 +205,10 @@ echo ""
 read -r  -p "  Device name    [esp32-wol]       : " DEVICE_NAME
 read -r  -p "  Listen port    [9999]            : " LISTEN_PORT
 read -r  -p "  Broadcast IP   [255.255.255.255] : " BROADCAST_IP
-read -r  -p "  Serial port    [/dev/ttyUSB0]    : " PORT
 
 DEVICE_NAME=${DEVICE_NAME:-esp32-wol}
 LISTEN_PORT=${LISTEN_PORT:-9999}
 BROADCAST_IP=${BROADCAST_IP:-255.255.255.255}
-PORT=${PORT:-/dev/ttyUSB0}
 
 echo ""
 [[ -n "$WIFI_SSID" ]] || die "WiFi SSID cannot be empty."
@@ -180,7 +223,6 @@ if ! echo "$LISTEN_PORT" | grep -qE '^[0-9]+$' || \
   die "Listen port must be a number between 1024 and 65535."
 fi
 
-[[ -e "$PORT" ]] || warn "Serial port $PORT not found - continuing anyway."
 ok "Configuration validated"
 
 echo ""
@@ -221,7 +263,7 @@ if ! SDKCONFIG_DEFAULTS="sdkconfig.defaults;$USER_CONFIG" idf.py build; then
   echo -e "${DIM}cd \"$IDF_FOUND\""
   echo "git submodule update --init --recursive"
   echo "./install.sh esp32"
-  echo "source ./export.sh${RESET}"
+  echo -e "source ./export.sh${RESET}"
   exit 1
 fi
 echo ""
