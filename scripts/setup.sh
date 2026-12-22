@@ -108,26 +108,77 @@ check_serial_port() {
   exit 1
 }
 
-install_idf_from_source() {
-  if [[ -d "$IDF_INSTALL_DIR/.git" ]]; then
-    warn "ESP-IDF checkout exists at $IDF_INSTALL_DIR but export.sh was not found."
-    if confirm "Update and repair this ESP-IDF checkout?"; then
-      git -C "$IDF_INSTALL_DIR" fetch --tags --recurse-submodules
-      git -C "$IDF_INSTALL_DIR" checkout "$IDF_VERSION"
-      git -C "$IDF_INSTALL_DIR" submodule update --init --recursive
-    else
-      die "ESP-IDF checkout is incomplete. Repair it or set IDF_PATH to a working ESP-IDF install."
-    fi
-  else
-    if ! confirm "ESP-IDF $IDF_VERSION was not found. Clone it to $IDF_INSTALL_DIR and install tools?"; then
-      die "Install ESP-IDF $IDF_VERSION or set IDF_PATH, then rerun setup.sh."
-    fi
-
-    mkdir -p "$(dirname "$IDF_INSTALL_DIR")"
-    git clone --recursive --branch "$IDF_VERSION" https://github.com/espressif/esp-idf.git "$IDF_INSTALL_DIR"
+install_idf() {
+  if [[ -e "$IDF_INSTALL_DIR/.git" ]]; then
+    repair_idf "$IDF_INSTALL_DIR"
+    return
   fi
 
+  confirm "ESP-IDF $IDF_VERSION was not found. Clone it to $IDF_INSTALL_DIR and install tools?" || \
+    die "Install ESP-IDF $IDF_VERSION or set IDF_PATH, then rerun setup.sh."
+
+  mkdir -p "$(dirname "$IDF_INSTALL_DIR")"
+  # Shallow: the full history of ESP-IDF and its submodules is about 4 GB.
+  git clone --depth 1 --recursive --shallow-submodules --branch "$IDF_VERSION" \
+    https://github.com/espressif/esp-idf.git "$IDF_INSTALL_DIR"
   "$IDF_INSTALL_DIR/install.sh" esp32
+}
+
+# git writes the index last, so a repo without one was never fully checked out.
+HAS_INDEX='test -f "$(git rev-parse --git-path index)"'
+
+# Finish an interrupted install. Anything fully checked out is left alone, so
+# local edits and submodule commits are kept.
+repair_idf() {
+  local dir="$1"
+  warn "ESP-IDF at $dir is incomplete."
+  confirm "Repair it?" || \
+    die "Repair ESP-IDF or set IDF_PATH to a working install, then rerun setup.sh."
+
+  if git_can_read "$dir"; then
+    repair_idf_sources "$dir" || die_repair_failed "$dir"
+  fi
+  "$dir/install.sh" esp32 || die_repair_failed "$dir"
+}
+
+die_repair_failed() {
+  err "Could not repair ESP-IDF at $1."
+  die "Check your connection and rerun setup.sh. If it keeps failing, move that folder away and rerun to download it again."
+}
+
+repair_idf_sources() {
+  local dir="$1" path
+  if ! (cd "$dir" && eval "$HAS_INDEX"); then
+    git -C "$dir" reset -q --hard || return 1
+  fi
+
+  # shellcheck disable=SC2016
+  git -C "$dir" submodule --quiet foreach --recursive "$HAS_INDEX"' ||
+    git checkout -q -f --detach $sha1 ||
+    { git fetch -q --depth 1 origin $sha1 && git checkout -q -f --detach $sha1; }' || return 1
+
+  git -C "$dir" submodule status --recursive | sed -n 's/^-[0-9a-f]* //p' |
+    while IFS= read -r path; do
+      git -C "$dir/$(dirname "$path")" submodule update --init --recursive --depth 1 \
+        -- "$(basename "$path")" < /dev/null || exit 1
+    done
+}
+
+# False for a plain download, or a checkout git refuses because another user owns it.
+git_can_read() {
+  [[ -e "$1/.git" ]] && git -C "$1" rev-parse --git-dir >/dev/null 2>&1
+}
+
+# export.sh exists before the submodules and tools do, so check those too.
+idf_is_complete() {
+  local dir="$1"
+  if git_can_read "$dir"; then
+    (cd "$dir" && eval "$HAS_INDEX") || return 1
+    ! git -C "$dir" submodule status --recursive | grep -q '^-' || return 1
+    git -C "$dir" submodule --quiet foreach --recursive "$HAS_INDEX" >/dev/null 2>&1 || return 1
+  fi
+  # shellcheck disable=SC1091
+  ( source "$dir/export.sh" && command -v idf.py ) >/dev/null 2>&1
 }
 
 case "$(uname -s 2>/dev/null || echo unknown)" in
@@ -156,7 +207,7 @@ ok "Project layout verified"
 ensure_required_tools git python3
 
 find_idf() {
-  for path in "${IDF_PATH:-}" "$HOME/esp/esp-idf" "$HOME/esp-idf" "/opt/esp-idf"; do
+  for path in "${IDF_PATH:-}" "$IDF_INSTALL_DIR" "$HOME/esp/esp-idf" "$HOME/esp-idf" "/opt/esp-idf"; do
     [[ -f "$path/export.sh" ]] && echo "$path" && return 0
   done
   return 1
@@ -165,10 +216,11 @@ find_idf() {
 IDF_FOUND=$(find_idf) || {
   err "ESP-IDF not found."
   ensure_required_tools cmake
-  install_idf_from_source
+  install_idf
   IDF_FOUND=$(find_idf) || die "ESP-IDF install finished, but export.sh was not found. Check $IDF_INSTALL_DIR and rerun setup.sh."
 }
 ok "ESP-IDF found at: $IDF_FOUND"
+idf_is_complete "$IDF_FOUND" || repair_idf "$IDF_FOUND"
 
 EXPORT_LOG=$(mktemp)
 # shellcheck disable=SC1091
