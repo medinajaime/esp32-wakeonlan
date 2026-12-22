@@ -383,7 +383,7 @@ try {
         }
     }
 
-    $ports = Get-SerialPorts
+    $ports = @(Get-SerialPorts)
     $defaultPort = "COM3"
     if ($ports.Count -gt 0) {
         Write-Host ""
