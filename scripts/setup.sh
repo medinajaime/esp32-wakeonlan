@@ -181,6 +181,122 @@ idf_is_complete() {
   ( source "$dir/export.sh" && command -v idf.py ) >/dev/null 2>&1
 }
 
+# Settings live in sdkconfig, which ESP-IDF needs anyway, so a rerun can reuse
+# them without a second copy of the WiFi password and auth key.
+read_setting() {
+  local line value
+  [[ -f sdkconfig ]] || return 0
+  line=$(grep -m1 "^CONFIG_WOL_$1=" sdkconfig) || return 0
+  value=${line#*=}
+  if [[ "$value" == \"*\" ]]; then
+    value=${value#\"}
+    value=${value%\"}
+    value=$(sed 's/\\\(.\)/\1/g' <<< "$value")
+  fi
+  printf '%s' "$value"
+}
+
+quote_setting() {
+  printf '"%s"' "$(sed 's/[\\"]/\\&/g' <<< "$1")"
+}
+
+load_settings() {
+  WIFI_SSID=$(read_setting WIFI_SSID)
+  WIFI_PASS=$(read_setting WIFI_PASSWORD)
+  TS_KEY=$(read_setting TAILSCALE_AUTH_KEY)
+  TARGET_MAC=$(read_setting TARGET_MAC)
+  DEVICE_NAME=$(read_setting DEVICE_NAME)
+  LISTEN_PORT=$(read_setting LISTEN_PORT)
+  BROADCAST_IP=$(read_setting BROADCAST_IP)
+
+  DEVICE_NAME=${DEVICE_NAME:-esp32-wol}
+  LISTEN_PORT=${LISTEN_PORT:-9999}
+  BROADCAST_IP=${BROADCAST_IP:-255.255.255.255}
+
+  # Placeholders from Kconfig mean setup was never completed
+  if [[ -z "$TS_KEY" || "$TS_KEY" == tskey-auth-XXXX* ]]; then
+    WIFI_SSID="" WIFI_PASS="" TS_KEY="" TARGET_MAC=""
+    return 1
+  fi
+}
+
+# Only the settings are written: ESP-IDF fills in the rest from sdkconfig.defaults.
+save_settings() {
+  local tmp
+  tmp=$(mktemp ./sdkconfig.XXXXXX)
+  cat > "$tmp" << CONF
+CONFIG_WOL_WIFI_SSID=$(quote_setting "$WIFI_SSID")
+CONFIG_WOL_WIFI_PASSWORD=$(quote_setting "$WIFI_PASS")
+CONFIG_WOL_TAILSCALE_AUTH_KEY=$(quote_setting "$TS_KEY")
+CONFIG_WOL_TARGET_MAC=$(quote_setting "$TARGET_MAC")
+CONFIG_WOL_DEVICE_NAME=$(quote_setting "$DEVICE_NAME")
+CONFIG_WOL_LISTEN_PORT=$LISTEN_PORT
+CONFIG_WOL_BROADCAST_IP=$(quote_setting "$BROADCAST_IP")
+CONF
+  mv "$tmp" sdkconfig
+}
+
+# The password and auth key end up in sdkconfig and build/, so keep both private.
+protect_secrets() {
+  mkdir -p build
+  chmod 700 build
+  local file
+  for file in sdkconfig sdkconfig.old; do
+    [[ ! -f "$file" ]] || chmod 600 "$file"
+  done
+}
+
+print_settings() {
+  printf '  WiFi SSID     : %s\n' "$WIFI_SSID"
+  printf '  Target MAC    : %s\n' "$TARGET_MAC"
+  printf '  Device name   : %s\n' "$DEVICE_NAME"
+  printf '  Listen port   : %s\n' "$LISTEN_PORT"
+  printf '  Broadcast IP  : %s\n' "$BROADCAST_IP"
+}
+
+# ask VARIABLE "Prompt": Enter keeps the value shown in brackets.
+ask() {
+  local current="${!1}" answer
+  read -r -p "  $2${current:+ [$current]}: " answer
+  printf -v "$1" '%s' "${answer:-$current}"
+}
+
+ask_secret() {
+  local current="${!1}" answer
+  IFS= read -rs -p "  $2${current:+ [keep saved]}: " answer; echo ""
+  printf -v "$1" '%s' "${answer:-$current}"
+}
+
+ask_settings() {
+  local old_ssid="$WIFI_SSID"
+  ask WIFI_SSID "WiFi SSID"
+  [[ "$WIFI_SSID" == "$old_ssid" ]] || WIFI_PASS=""
+  ask_secret WIFI_PASS "WiFi password"
+  info "${DIM}Get an auth key at https://login.tailscale.com/admin/settings/keys${RESET}"
+  ask_secret TS_KEY "Tailscale auth key"
+  read -r TS_KEY <<< "$TS_KEY"  # drop spaces from pasting
+  info "${DIM}Find the MAC with 'ip link show' (Linux) or 'ipconfig /all' (Windows)${RESET}"
+  ask TARGET_MAC "Target PC MAC address"
+  ask DEVICE_NAME "Device name"
+  ask LISTEN_PORT "Listen port"
+  ask BROADCAST_IP "Broadcast IP"
+}
+
+settings_are_valid() {
+  local valid=true
+  [[ -n "$WIFI_SSID" ]] || { err "WiFi SSID cannot be empty."; valid=false; }
+  [[ -n "$TS_KEY" ]] || { err "Tailscale auth key cannot be empty."; valid=false; }
+  if [[ ! "$TARGET_MAC" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
+    err "Invalid MAC address: '$TARGET_MAC' (expected format: AA:BB:CC:DD:EE:FF)"
+    valid=false
+  fi
+  if [[ ! "$LISTEN_PORT" =~ ^[1-9][0-9]{3,4}$ ]] || (( LISTEN_PORT < 1024 || LISTEN_PORT > 65535 )); then
+    err "Listen port must be a number between 1024 and 65535."
+    valid=false
+  fi
+  [[ "$valid" == true ]]
+}
+
 case "$(uname -s 2>/dev/null || echo unknown)" in
   Linux*|Darwin*|MSYS*|MINGW*|CYGWIN*) ;;
   *)
@@ -245,71 +361,35 @@ PORT=${PORT:-/dev/ttyUSB0}
 check_serial_port "$PORT"
 echo ""
 
-read -r  -p "  WiFi SSID               : " WIFI_SSID
-read -rs -p "  WiFi Password           : " WIFI_PASS; echo ""
-echo ""
-read -rs -p "  Tailscale Auth Key      : " TS_KEY; echo ""
-echo -e "  ${DIM}(get one at https://login.tailscale.com/admin/settings/keys)${RESET}"
-echo ""
-read -r  -p "  Target PC MAC address   : " TARGET_MAC
-echo -e "  ${DIM}(Linux: ip link show  |  Windows: ipconfig /all)${RESET}"
-echo ""
-read -r  -p "  Device name    [esp32-wol]       : " DEVICE_NAME
-read -r  -p "  Listen port    [9999]            : " LISTEN_PORT
-read -r  -p "  Broadcast IP   [255.255.255.255] : " BROADCAST_IP
-
-DEVICE_NAME=${DEVICE_NAME:-esp32-wol}
-LISTEN_PORT=${LISTEN_PORT:-9999}
-BROADCAST_IP=${BROADCAST_IP:-255.255.255.255}
-
-echo ""
-[[ -n "$WIFI_SSID" ]] || die "WiFi SSID cannot be empty."
-[[ -n "$TS_KEY" ]] || die "Tailscale auth key cannot be empty."
-
-if ! echo "$TARGET_MAC" | grep -qE '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'; then
-  die "Invalid MAC address: '$TARGET_MAC' (expected format: AA:BB:CC:DD:EE:FF)"
+use_saved=false
+if load_settings; then
+  echo "Saved settings from the last run:"
+  print_settings
+  if confirm "Use these settings?"; then use_saved=true; fi
+  echo ""
 fi
 
-if ! echo "$LISTEN_PORT" | grep -qE '^[0-9]+$' || \
-     (( LISTEN_PORT < 1024 || LISTEN_PORT > 65535 )); then
-  die "Listen port must be a number between 1024 and 65535."
-fi
-
+[[ "$use_saved" == true ]] || ask_settings
+until settings_are_valid; do
+  echo ""
+  ask_settings
+done
 ok "Configuration validated"
 
 echo ""
 echo -e "${BOLD}Summary${RESET}"
-info "WiFi SSID     : $WIFI_SSID"
-info "Target MAC    : $TARGET_MAC"
-info "Device name   : $DEVICE_NAME"
-info "Listen port   : $LISTEN_PORT"
-info "Broadcast IP  : $BROADCAST_IP"
+print_settings
 info "Serial port   : $PORT"
 echo ""
 
-USER_CONFIG=$(mktemp /tmp/wol_config_XXXX)
-cleanup() {
-  rm -f "$USER_CONFIG"
-}
-trap cleanup EXIT
-
-cat > "$USER_CONFIG" << CONF
-CONFIG_WOL_WIFI_SSID="$WIFI_SSID"
-CONFIG_WOL_WIFI_PASSWORD="$WIFI_PASS"
-CONFIG_WOL_TAILSCALE_AUTH_KEY="$TS_KEY"
-CONFIG_WOL_TARGET_MAC="$TARGET_MAC"
-CONFIG_WOL_DEVICE_NAME="$DEVICE_NAME"
-CONFIG_WOL_LISTEN_PORT=$LISTEN_PORT
-CONFIG_WOL_BROADCAST_IP="$BROADCAST_IP"
-CONF
-
-# Remove stale sdkconfig so SDKCONFIG_DEFAULTS takes full effect.
-rm -f sdkconfig sdkconfig.old
+save_settings
+protect_secrets
 
 echo -e "${BOLD}Building firmware...${RESET}"
 echo ""
-if ! SDKCONFIG_DEFAULTS="sdkconfig.defaults;$USER_CONFIG" idf.py build; then
-  err "idf.py build failed."
+if ! (umask 077; idf.py build); then
+  protect_secrets
+  err "idf.py build failed. Your settings are saved, so you can rerun setup.sh after fixing it."
   echo ""
   echo "If the failure mentions ESP-IDF mbedtls or mbedcrypto, repair ESP-IDF:"
   echo -e "${DIM}cd \"$IDF_FOUND\""
@@ -318,13 +398,15 @@ if ! SDKCONFIG_DEFAULTS="sdkconfig.defaults;$USER_CONFIG" idf.py build; then
   echo -e "source ./export.sh${RESET}"
   exit 1
 fi
+protect_secrets
 echo ""
 ok "Build complete"
 
 echo ""
 echo -e "${BOLD}Flashing to $PORT...${RESET}"
 echo ""
-SDKCONFIG_DEFAULTS="sdkconfig.defaults;$USER_CONFIG" idf.py flash -p "$PORT"
+(umask 077; idf.py flash -p "$PORT") || \
+  die "Flashing failed. Your settings are saved, so you can rerun setup.sh after fixing it."
 
 INSTALL_DIR="$HOME/.local/bin"
 mkdir -p "$INSTALL_DIR"
