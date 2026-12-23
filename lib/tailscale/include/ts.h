@@ -45,6 +45,7 @@ extern "C" {
 #define TS_DISCO_INTERVAL_MS 30000      // 30 seconds
 #define TS_STUN_INTERVAL_MS 300000      // 5 minutes
 #define TS_RECONNECT_DELAY_MS 5000      // 5 seconds
+#define TS_OFFLINE_RESTART_MS 3600000   // 1 hour
 
 // Tailscale coordination server
 #define TS_CONTROL_SERVER "controlplane.tailscale.com"

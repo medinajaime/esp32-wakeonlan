@@ -5,6 +5,7 @@
 
 #include "ts_internal.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <string.h>
@@ -55,6 +56,16 @@ static uint8_t login_failures = 0;
 void ts_state_machine(ts_t *ml) {
     uint64_t now_ms = ts_get_time_ms();
     uint64_t time_in_state = now_ms - ml->state_enter_time_ms;
+
+    // Last resort for anything the retries below can't fix, such as low memory.
+    // Not while the relay is connected, as waking the PC may still work.
+    static uint64_t last_online_ms = 0;
+    if (ml->state == TS_STATE_IDLE || (ml->state == TS_STATE_MONITORING && time_in_state > 60000)) {
+        last_online_ms = now_ms;
+    } else if (now_ms - last_online_ms > TS_OFFLINE_RESTART_MS && !ml->derp.connected) {
+        ESP_LOGE(TAG, "Could not stay logged in for an hour, restarting...");
+        esp_restart();
+    }
 
     switch (ml->state) {
         case TS_STATE_IDLE:
