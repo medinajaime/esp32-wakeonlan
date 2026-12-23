@@ -61,6 +61,7 @@ typedef struct {
 } derp_queued_packet_t;
 
 static derp_queued_packet_t derp_packet_queue[DERP_QUEUE_SIZE];
+static portMUX_TYPE derp_queue_lock = portMUX_INITIALIZER_UNLOCKED;
 static ts_t *queued_ml_ctx = NULL;
 
 /* NVS keys for persistent storage */
@@ -69,6 +70,7 @@ static ts_t *queued_ml_ctx = NULL;
 #define NVS_KEY_WG_PUBLIC   "wg_public"
 #define NVS_KEY_DISCO_PRI   "disco_pri"
 #define NVS_KEY_DISCO_PUB   "disco_pub"
+#define NVS_KEY_BOOT_COUNT  "boot_count"
 
 /* ============================================================================
  * Helper Functions
@@ -174,6 +176,34 @@ static esp_err_t load_or_generate_keys(ts_t *ml) {
 }
 
 /**
+ * @brief Count this boot in NVS so handshake timestamps keep increasing
+ */
+static void update_boot_count(void) {
+    static bool counted = false;
+    if (counted) {
+        return;
+    }
+
+    nvs_handle_t nvs;
+    esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (ret == ESP_OK) {
+        uint32_t boots = 0;
+        nvs_get_u32(nvs, NVS_KEY_BOOT_COUNT, &boots);
+        boots++;
+        ret = nvs_set_u32(nvs, NVS_KEY_BOOT_COUNT, boots);
+        if (ret == ESP_OK) {
+            ret = nvs_commit(nvs);
+        }
+        nvs_close(nvs);
+        wireguard_set_boot_count(boots);
+        counted = true;
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to save boot count: %d", ret);
+    }
+}
+
+/**
  * @brief Convert binary key to base64 string using mbedtls
  */
 static esp_err_t key_to_base64(const uint8_t *key, char *base64_out, size_t out_len) {
@@ -234,6 +264,8 @@ esp_err_t ts_wireguard_init(ts_t *ml) {
         ESP_LOGE(TAG, "Failed to load/generate keys: %d", key_ret);
         return key_ret;
     }
+
+    update_boot_count();
 
     // Convert private key to base64 for wireguard-lwip (store in persistent struct)
     esp_err_t b64_ret = key_to_base64(ml->wireguard.private_key, ml->wireguard.private_key_b64,
@@ -805,27 +837,9 @@ static err_t wg_derp_output_callback(const uint8_t *peer_public_key, const uint8
             return ERR_MEM;
         }
 
-        // RATE LIMITING: Prevent handshake spam that congests DERP socket
-        // WireGuard retries handshakes every 5 seconds, but we might get called
-        // multiple times per retry. Limit to 1 packet per peer per 500ms.
-        static uint64_t last_queue_time[DERP_QUEUE_SIZE] = {0};
-        static uint8_t last_peer_key[DERP_QUEUE_SIZE][4] = {{0}};  // First 4 bytes of peer key
-
-        uint64_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-
-        // Check if we recently queued a packet for this peer
-        for (int i = 0; i < DERP_QUEUE_SIZE; i++) {
-            if (memcmp(last_peer_key[i], peer_public_key, 4) == 0) {
-                if (now_ms - last_queue_time[i] < 500) {
-                    // Silently drop - we just sent one
-                    ESP_LOGD(TAG, "DERP queue rate-limited for peer %02x%02x...",
-                             peer_public_key[0], peer_public_key[1]);
-                    return ERR_OK;
-                }
-            }
-        }
-
-        // Find a free slot in the queue
+        // Find a free slot in the queue. Several tasks can get here at once.
+        int slot = -1;
+        taskENTER_CRITICAL(&derp_queue_lock);
         for (int i = 0; i < DERP_QUEUE_SIZE; i++) {
             if (!derp_packet_queue[i].pending) {
                 memcpy(derp_packet_queue[i].peer_pubkey, peer_public_key, 32);
@@ -833,15 +847,16 @@ static err_t wg_derp_output_callback(const uint8_t *peer_public_key, const uint8
                 derp_packet_queue[i].len = len;
                 derp_packet_queue[i].pending = true;
                 queued_ml_ctx = ml;
-
-                // Record for rate limiting
-                memcpy(last_peer_key[i], peer_public_key, 4);
-                last_queue_time[i] = now_ms;
-
-                ESP_LOGD(TAG, "DERP output queued (slot %d): %u bytes",
-                         i, (unsigned int)len);
-                return ERR_OK;
+                slot = i;
+                break;
             }
+        }
+        taskEXIT_CRITICAL(&derp_queue_lock);
+
+        if (slot >= 0) {
+            ESP_LOGD(TAG, "DERP output queued (slot %d): %u bytes",
+                     slot, (unsigned int)len);
+            return ERR_OK;
         }
 
         ESP_LOGW(TAG, "DERP queue full, dropping packet");
