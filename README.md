@@ -106,10 +106,24 @@ Both setup scripts prompt for the same firmware settings:
 You can also change these later with:
 
 ```bash
+source ~/esp/esp-idf/export.sh
 idf.py menuconfig
+idf.py build flash -p /dev/ttyUSB0
 ```
 
-Open `Wake-on-LAN Configuration` in menuconfig.
+Open `Wake-on-LAN Configuration` in menuconfig. On Windows, rerun the setup
+script instead.
+
+To find the MAC address of the PC, run `ipconfig /all` on Windows or
+`ip link show` on Linux, and use the one of the Ethernet adapter.
+
+## Updating
+
+```bash
+git pull
+```
+
+Then rerun the setup script.
 
 ## Wake Your PC
 
@@ -118,6 +132,7 @@ After flashing, open the serial monitor to find the ESP32's Tailscale IP.
 Linux:
 
 ```bash
+source ~/esp/esp-idf/export.sh
 idf.py monitor -p /dev/ttyUSB0
 ```
 
@@ -127,7 +142,11 @@ Windows:
 idf.py monitor -p COM3
 ```
 
-Then send a UDP trigger from any Tailscale peer:
+If `idf.py` is not found, open the `IDF_PowerShell` shortcut on your desktop and
+run it there from the project folder.
+
+Then send a UDP trigger from any Tailscale peer. On a phone, use any app that can
+send UDP messages:
 
 ```bash
 echo wake | nc -u <esp32-tailscale-ip> 9999 -w1
@@ -153,6 +172,8 @@ On Windows:
 - Open the Ethernet adapter properties.
 - Enable `Allow this device to wake the computer`.
 - Enable Wake-on-LAN or Magic Packet options if your driver exposes them.
+- If it wakes from sleep but not after a shutdown, try turning off Fast Startup under
+  Control Panel > Power Options > Choose what the power buttons do.
 
 On Linux:
 
@@ -252,7 +273,8 @@ temporary guided configuration is applied cleanly.
 ## Known Limitations
 
 - DERP-only connectivity is expected for many home networks.
-- One ESP32 wakes one configured target MAC.
+- One ESP32 wakes one PC. To wake more, use one ESP32 for each, with its own
+  device name.
 - Any allowed Tailscale peer can trigger wake unless restricted by Tailscale ACLs.
 - The ESP32 talks to at most 10 Tailscale devices. On a larger network, some of
   them may not be able to wake the PC.
