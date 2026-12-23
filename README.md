@@ -20,8 +20,9 @@ magic packet on your local network.
 
 ## Hardware
 
-Any standard ESP32 dev board should work. The project is tuned for a classic
-ESP32 without PSRAM, such as a NodeMCU-32S / ESP32S.
+You need a board with the original ESP32 chip, such as a NodeMCU-32S, ESP32S or
+DevKitC with an ESP-WROOM-32 module. Newer chips like the ESP32-S2, S3, C3 and
+C6 are not supported.
 
 The ESP32 needs 2.4 GHz WiFi. It can't connect to 5 GHz networks.
 
