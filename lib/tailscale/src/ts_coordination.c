@@ -2372,6 +2372,18 @@ esp_err_t ts_coordination_register(ts_t *ml) {
         goto cleanup;
     }
 
+    const char *login_error = cJSON_GetStringValue(cJSON_GetObjectItem(root, "Error"));
+    const char *login_url = cJSON_GetStringValue(cJSON_GetObjectItem(root, "AuthURL"));
+    bool refused = (login_error && login_error[0]) || (login_url && login_url[0]);
+    bool expired = cJSON_IsTrue(cJSON_GetObjectItem(root, "NodeKeyExpired"));
+    bool accepted = cJSON_HasObjectItem(root, "MachineAuthorized");  // Missing in HTTP errors
+    if (!ts_wireguard_check_login(ml, accepted, expired, refused)) {
+        cJSON_Delete(root);
+        free(h2_buffer);
+        ret = ESP_ERR_INVALID_RESPONSE;
+        goto cleanup;
+    }
+
     // Check for error in registration response
     cJSON *error = cJSON_GetObjectItem(root, "Error");
     if (error && cJSON_IsString(error) && strlen(error->valuestring) > 0) {
@@ -2379,15 +2391,6 @@ esp_err_t ts_coordination_register(ts_t *ml) {
         cJSON_Delete(root);
         free(h2_buffer);
         goto cleanup;
-    }
-
-    // An expired node key never works again, so log in with a new one
-    if (cJSON_IsTrue(cJSON_GetObjectItem(root, "NodeKeyExpired"))) {
-        ESP_LOGW(TAG, "Node key expired, restarting with a new one");
-        if (ts_wireguard_erase_keys() == ESP_OK) {
-            esp_restart();
-        }
-        ESP_LOGE(TAG, "Could not erase the expired node key");
     }
 
     // Check if machine needs authorization

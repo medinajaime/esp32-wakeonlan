@@ -8,6 +8,8 @@
 
 #include "ts_internal.h"
 #include "esp_log.h"
+#include "esp_attr.h"
+#include "esp_system.h"
 #include "esp_random.h"
 #include "esp_netif.h"
 #include "mbedtls/base64.h"
@@ -70,6 +72,15 @@ static ts_t *queued_ml_ctx = NULL;
 #define NVS_KEY_DISCO_PRI   "disco_pri"
 #define NVS_KEY_DISCO_PUB   "disco_pub"
 
+/* Survives a restart but not a power cycle, so a power cycle tries a new key again */
+#define NEW_KEY_READY 0x4e4b5231
+#define NEW_KEY_TRIED 0x4e4b5432
+static RTC_NOINIT_ATTR struct {
+    uint32_t state;
+    uint8_t private_key[32];
+} new_key;
+static bool using_new_key = false;
+
 /* ============================================================================
  * Helper Functions
  * ========================================================================== */
@@ -88,6 +99,27 @@ static void generate_wireguard_keys(uint8_t *private_key, uint8_t *public_key) {
 
     // Derive public key from private key using Curve25519 base point multiplication
     x25519_base(public_key, private_key, 1);
+}
+
+/**
+ * @brief Replace the saved node key with the one in use
+ */
+static esp_err_t save_node_key(ts_t *ml) {
+    nvs_handle_t nvs;
+    esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (ret == ESP_OK) {
+        // Without a public key, it is derived from the private one at boot
+        nvs_erase_key(nvs, NVS_KEY_WG_PUBLIC);
+        ret = nvs_set_blob(nvs, NVS_KEY_WG_PRIVATE, ml->wireguard.private_key, 32);
+        if (ret == ESP_OK) {
+            ret = nvs_commit(nvs);
+        }
+        nvs_close(nvs);
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to save the new node key: %d", ret);
+    }
+    return ret;
 }
 
 /**
@@ -169,24 +201,60 @@ static esp_err_t load_or_generate_keys(ts_t *ml) {
         }
     }
 
+    // After a power cycle the memory is random, so only trust it after our own restart
+    if (esp_reset_reason() != ESP_RST_SW) {
+        new_key.state = 0;
+    } else if (new_key.state == NEW_KEY_READY) {
+        ESP_LOGI(TAG, "Trying a new node key");
+        using_new_key = true;
+        memcpy(ml->wireguard.private_key, new_key.private_key, 32);
+        ml->wireguard.private_key[0] &= 248;
+        ml->wireguard.private_key[31] &= 127;
+        ml->wireguard.private_key[31] |= 64;
+        x25519_base(ml->wireguard.public_key, ml->wireguard.private_key, 1);
+    }
+
     nvs_close(nvs);
     return ESP_OK;
 }
 
-esp_err_t ts_wireguard_erase_keys(void) {
-    nvs_handle_t nvs;
-    esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-    if (ret != ESP_OK) {
-        return ret;
+/**
+ * Tries a new node key when the old one has expired. The old key is only
+ * replaced once the server accepts the new one, because an expired key can
+ * still be extended in the admin console, and the auth key may be too old.
+ *
+ * @return false if the login did not work
+ */
+bool ts_wireguard_check_login(ts_t *ml, bool accepted, bool expired, bool refused) {
+    if (using_new_key) {
+        if (expired || refused) {
+            ESP_LOGW(TAG, "New node key refused, going back to the old one");
+            new_key.state = NEW_KEY_TRIED;
+            esp_restart();
+        }
+        if (!accepted) {
+            return false;  // Not an answer about the key, so ask again
+        }
+        using_new_key = false;
+        if (save_node_key(ml) == ESP_OK) {
+            new_key.state = 0;
+        }
+        return true;
     }
 
-    ret = nvs_erase_key(nvs, NVS_KEY_WG_PRIVATE);
-    if (ret == ESP_OK) {
-        nvs_erase_key(nvs, NVS_KEY_WG_PUBLIC);
-        ret = nvs_commit(nvs);
+    if (!expired) {
+        return true;
     }
-    nvs_close(nvs);
-    return ret;
+
+    if (new_key.state != NEW_KEY_TRIED) {
+        ESP_LOGW(TAG, "Tailscale login expired, restarting to log in with a new key");
+        esp_fill_random(new_key.private_key, sizeof(new_key.private_key));
+        new_key.state = NEW_KEY_READY;
+        esp_restart();
+    }
+
+    ESP_LOGE(TAG, "Tailscale login expired. Extend it at https://login.tailscale.com/admin/machines, or run setup again with a new auth key");
+    return false;
 }
 
 /**
