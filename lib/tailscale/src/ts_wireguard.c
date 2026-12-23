@@ -173,6 +173,33 @@ static esp_err_t load_or_generate_keys(ts_t *ml) {
     return ESP_OK;
 }
 
+static esp_err_t remove_old_peers(void *ctx) {
+    ts_t *ml = ctx;
+    struct netif *netif = ml->wireguard.netif;
+    struct wireguard_device *device = netif->state;
+
+    for (int i = 0; i < WIREGUARD_MAX_PEERS; i++) {
+        bool listed = !device->peers[i].valid;
+        for (int j = 0; j < ml->peer_count && !listed; j++) {
+            listed = memcmp(device->peers[i].public_key, ml->peers[j].public_key, 32) == 0;
+        }
+        if (!listed) {
+            wireguardif_remove_peer(netif, i);
+        }
+    }
+    return ESP_OK;
+}
+
+/**
+ * A device that signs in again gets a new key but keeps its IP. Its old entry
+ * would keep taking our replies, and the slots would run out over time.
+ */
+void ts_wireguard_remove_old_peers(ts_t *ml) {
+    if (ml->wireguard.initialized && ml->wireguard.netif) {
+        esp_netif_tcpip_exec(remove_old_peers, ml);  // WireGuard uses the peers in the lwIP task
+    }
+}
+
 /**
  * @brief Convert binary key to base64 string using mbedtls
  */

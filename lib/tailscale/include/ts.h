@@ -45,6 +45,7 @@ extern "C" {
 #define TS_DISCO_INTERVAL_MS 30000      // 30 seconds
 #define TS_STUN_INTERVAL_MS 300000      // 5 minutes
 #define TS_RECONNECT_DELAY_MS 5000      // 5 seconds
+#define TS_OFFLINE_RESTART_MS 3600000   // 1 hour
 
 // Tailscale coordination server
 #define TS_CONTROL_SERVER "controlplane.tailscale.com"
@@ -56,7 +57,9 @@ extern "C" {
 // IMPORTANT: DERP hostname number != region ID (derp10 is Seattle/region 10, derp9d is Dallas/region 9)
 #define TS_DERP_SERVER "derp9d.tailscale.com"  // Dallas (dfw) - Region ID 9
 #define TS_DERP_REGION 9  // Must match the server! Region 9 = Dallas
-#define TS_DERP_SERVER_FALLBACK "derp1.tailscale.com"  // NYC fallback (region 1)
+// Fallbacks must be in the same region, or other devices keep sending to the wrong relay
+#define TS_DERP_SERVER_FALLBACK "derp9e.tailscale.com"
+#define TS_DERP_SERVER_FALLBACK_2 "derp9f.tailscale.com"
 #define TS_DERP_PORT 443
 
 // STUN servers (fallback list)

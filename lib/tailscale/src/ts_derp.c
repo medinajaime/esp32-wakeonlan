@@ -61,6 +61,8 @@ static const char *TAG = "ts_derp";
 #define DERP_CONNECT_TIMEOUT_MS 10000
 #define DERP_READ_TIMEOUT_MS    100
 #define DERP_KEEPALIVE_MS       30000
+#define DERP_TLS_HANDSHAKE_MS   15000
+#define DERP_RX_DEAD_MS         150000  // Server sends a keep-alive about every 60 s
 
 /* Maximum frame size */
 #define DERP_MAX_FRAME_SIZE     (TS_NETWORK_BUFFER_SIZE + 64)
@@ -161,7 +163,7 @@ static int derp_tls_read_all(ts_t *ml, uint8_t *data, size_t len, int timeout_ms
 
     while (received < len) {
         if (timeout_ms > 0 && (ts_get_time_ms() - start_ms) > (uint64_t)timeout_ms) {
-            return -2;  // Timeout
+            return received == 0 ? -2 : -3;  // -3: partial frame, stream position lost
         }
 
         int ret = mbedtls_ssl_read(&ml->derp.ssl, data + received, len - received);
@@ -214,6 +216,12 @@ static esp_err_t derp_send_frame(ts_t *ml, uint8_t type, const uint8_t *payload,
     }
     ESP_LOGI(TAG, "[FRAME] TLS mutex OK");
 
+    // The connection may have dropped while waiting. Client info is sent before connecting.
+    if (!ml->derp.connected && type != FRAME_CLIENT_INFO) {
+        xSemaphoreGive(derp_tls_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+
     esp_err_t result = ESP_OK;
     uint8_t header[5];
     header[0] = type;
@@ -239,6 +247,9 @@ static esp_err_t derp_send_frame(ts_t *ml, uint8_t type, const uint8_t *payload,
     }
 
 done:
+    if (result != ESP_OK) {
+        ml->derp.connected = false;  // part of a frame may have been sent
+    }
     ESP_LOGI(TAG, "[FRAME] TLS mutex give");
     xSemaphoreGive(derp_tls_mutex);
 
@@ -573,6 +584,9 @@ esp_err_t ts_derp_deinit(ts_t *ml) {
 
 static esp_err_t derp_connect_once(ts_t *ml);
 
+/* When the last frame arrived, to notice a relay that went silent */
+static uint64_t derp_last_rx_ms;
+
 /* Current DERP port (may be overridden by dynamic discovery) */
 static uint16_t current_derp_port = TS_DERP_PORT;
 
@@ -674,10 +688,11 @@ esp_err_t ts_derp_connect(ts_t *ml) {
 
     // Hardcoded mode (default): use configured servers
     ESP_LOGI(TAG, "DERP: Using hardcoded servers");
-    const char *servers[] = {TS_DERP_SERVER, TS_DERP_SERVER_FALLBACK};
+    const char *servers[] = {TS_DERP_SERVER, TS_DERP_SERVER_FALLBACK, TS_DERP_SERVER_FALLBACK_2};
+    const int server_count = sizeof(servers) / sizeof(servers[0]);
     current_derp_port = TS_DERP_PORT;
 
-    for (int server_idx = 0; server_idx < 2; server_idx++) {
+    for (int server_idx = 0; server_idx < server_count; server_idx++) {
         current_derp_server = servers[server_idx];
 
         // Retry each server up to 2 times with backoff
@@ -709,7 +724,7 @@ esp_err_t ts_derp_connect(ts_t *ml) {
             }
         }
 
-        if (server_idx < 1) {
+        if (server_idx < server_count - 1) {
             ESP_LOGW(TAG, "Failed to connect to %s, trying fallback %s",
                      servers[server_idx], servers[server_idx + 1]);
         }
@@ -785,6 +800,10 @@ static esp_err_t derp_connect_once(ts_t *ml) {
             ESP_LOGE(TAG, "TLS handshake failed: -0x%04x", -ret);
             goto fail;
         }
+        if (ts_get_time_ms() - tls_start > DERP_TLS_HANDSHAKE_MS) {
+            ESP_LOGE(TAG, "TLS handshake timeout");
+            goto fail;
+        }
     }
     ESP_LOGI(TAG, "TLS handshake complete in %lu ms, cipher: %s",
              (unsigned long)(ts_get_time_ms() - tls_start),
@@ -804,6 +823,7 @@ static esp_err_t derp_connect_once(ts_t *ml) {
 
     ml->derp.connected = true;
     ml->derp.last_keepalive_ms = ts_get_time_ms();
+    derp_last_rx_ms = ml->derp.last_keepalive_ms;
 
     // CRITICAL: Set socket to non-blocking mode for TLS operations
     // This makes mbedtls return WANT_READ/WANT_WRITE instead of blocking forever
@@ -842,6 +862,12 @@ fail:
 esp_err_t ts_derp_reconnect(ts_t *ml) {
     ESP_LOGI(TAG, "Reconnecting DERP relay (coordination session refreshed)...");
 
+    // Other tasks may still be sending on the old connection
+    if (derp_tls_mutex == NULL) {
+        derp_tls_mutex = xSemaphoreCreateMutexStatic(&derp_tls_mutex_buffer);
+    }
+    xSemaphoreTake(derp_tls_mutex, portMAX_DELAY);
+
     // Close existing connection if any
     if (ml->derp.connected) {
         ESP_LOGI(TAG, "Closing stale DERP connection");
@@ -859,6 +885,7 @@ esp_err_t ts_derp_reconnect(ts_t *ml) {
     mbedtls_net_init(&derp_server_fd);
     mbedtls_ssl_init(&ml->derp.ssl);
     mbedtls_ssl_config_init(&ml->derp.ssl_conf);
+    xSemaphoreGive(derp_tls_mutex);
 
     // Small delay to let server-side cleanup
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -985,6 +1012,11 @@ esp_err_t ts_derp_receive(ts_t *ml) {
     esp_err_t err = derp_recv_frame_header(ml, &type, &len, DERP_READ_TIMEOUT_MS);
     if (err == ESP_ERR_TIMEOUT) {
         xSemaphoreGive(derp_tls_mutex);
+        if (ts_get_time_ms() - derp_last_rx_ms > DERP_RX_DEAD_MS) {
+            ESP_LOGW(TAG, "DERP silent, reconnecting");
+            ml->derp.connected = false;
+            return ESP_FAIL;
+        }
         return ESP_OK;  // No data available
     }
     if (err != ESP_OK) {
@@ -993,6 +1025,8 @@ esp_err_t ts_derp_receive(ts_t *ml) {
         ml->derp.connected = false;
         return ESP_FAIL;
     }
+
+    derp_last_rx_ms = ts_get_time_ms();
 
     // Sanity check frame length
     if (len > DERP_MAX_FRAME_SIZE) {
