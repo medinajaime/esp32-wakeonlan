@@ -2,6 +2,7 @@
 build/
 sdkconfig
 sdkconfig.old
+sdkconfig.??????
 
 # Logs / serial captures
 *.log
