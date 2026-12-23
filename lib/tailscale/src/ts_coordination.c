@@ -2435,6 +2435,7 @@ esp_err_t ts_coordination_register(ts_t *ml) {
     ml->coordination.socket = sock;  // Keep socket open for MapRequest
     ml->coordination.registered = true;
     ml->coordination.next_stream_id = 3;  // Stream 1 was used for register, next is 3
+    ml->coordination.goaway_received = false;
 
     ESP_LOGI(TAG, "Registration successful! Device registered with Tailscale.");
     ESP_LOGI(TAG, "Socket stored for MapRequest, tx_nonce=%lu, rx_nonce=%lu, next_stream=%lu",
@@ -2511,8 +2512,6 @@ esp_err_t ts_coordination_fetch_peers(ts_t *ml) {
                         ESP_LOGW(TAG, "Pending HTTP/2 frame: type=%u, len=%lu", h2_type, (unsigned long)h2_len);
                         if (h2_type == 7) {
                             ESP_LOGE(TAG, "*** Server sent GOAWAY - connection is being terminated! ***");
-                            ml->coordination.socket = -1;
-                            ml->coordination.goaway_received = true;
                             return ESP_ERR_INVALID_STATE;
                         }
                     }
@@ -2521,7 +2520,6 @@ esp_err_t ts_coordination_fetch_peers(ts_t *ml) {
         }
     } else if (peek_len == 0) {
         ESP_LOGE(TAG, "Server closed connection before MapRequest!");
-        ml->coordination.socket = -1;
         return ESP_ERR_INVALID_STATE;
     } else {
         // peek_len < 0: EAGAIN or error - no pending data, which is normal
@@ -3075,8 +3073,7 @@ esp_err_t ts_coordination_fetch_peers(ts_t *ml) {
         }
         free(json_buffer);
         free(h2_buffer);
-        ml->coordination.last_map_poll_ms = ts_get_time_ms();
-        return ESP_OK;
+        return ESP_FAIL;
     }
 
     free(h2_buffer);
@@ -3121,13 +3118,11 @@ esp_err_t ts_coordination_fetch_peers(ts_t *ml) {
         ESP_LOGW(TAG, "Response is zstd compressed - decompression not yet implemented");
         ESP_LOGW(TAG, "TODO: Add 'compress: false' to MapRequest or implement zstd");
         free(json_buffer);
-        ml->coordination.last_map_poll_ms = ts_get_time_ms();
-        return ESP_OK;
+        return ESP_FAIL;
     } else if (is_gzip) {
         ESP_LOGW(TAG, "Response is gzip compressed - not supported");
         free(json_buffer);
-        ml->coordination.last_map_poll_ms = ts_get_time_ms();
-        return ESP_OK;
+        return ESP_FAIL;
     } else if (is_length_prefixed) {
         // Tailscale binary framing: 4-byte length prefix followed by JSON
         // Skip the 4-byte header, JSON starts at offset 4
@@ -3546,6 +3541,7 @@ esp_err_t ts_coordination_fetch_peers(ts_t *ml) {
         // Use next odd stream ID for HTTP/2
         uint32_t longpoll_stream_id = ml->coordination.next_stream_id;
         ml->coordination.next_stream_id += 2;
+        ml->coordination.longpoll_stream_id = longpoll_stream_id;
 
         // HEADERS frame
         size_t longpoll_h2_len = 9 + longpoll_hpack_len + 9 + longpoll_json_len;
@@ -4595,6 +4591,74 @@ static esp_err_t noise_encrypt(const uint8_t *key, uint64_t nonce,
                                const uint8_t *plaintext, size_t plaintext_len,
                                uint8_t *ciphertext);
 
+/* Position in the incoming HTTP/2 stream. HTTP/2 frames can span Noise frames. */
+typedef struct {
+    uint8_t header[9];
+    uint8_t header_len;
+    uint32_t left;  // Payload bytes still to come
+} h2_reader_t;
+
+/**
+ * @brief Step through received HTTP/2 data
+ *
+ * Adds the DATA bytes that must be acknowledged to conn_bytes and, for the
+ * long-poll stream, to stream_bytes.
+ *
+ * @return false if the server ended the long-poll stream or the connection
+ */
+static bool h2_read(h2_reader_t *r, const uint8_t *data, size_t len, uint32_t stream_id,
+                    uint32_t *conn_bytes, uint32_t *stream_bytes) {
+    while (len > 0) {
+        if (r->header_len < sizeof(r->header)) {
+            r->header[r->header_len++] = *data++;
+            len--;
+            if (r->header_len < sizeof(r->header)) {
+                continue;
+            }
+            r->left = (r->header[0] << 16) | (r->header[1] << 8) | r->header[2];
+        }
+
+        uint8_t type = r->header[3];
+        uint8_t flags = r->header[4];
+        uint32_t id = ((uint32_t)(r->header[5] & 0x7F) << 24) | (r->header[6] << 16) |
+                      (r->header[7] << 8) | r->header[8];
+        size_t n = r->left < len ? r->left : len;
+
+        if (type == 0x00) {  // DATA
+            *conn_bytes += n;
+            if (id == stream_id) {
+                *stream_bytes += n;
+            }
+        }
+        data += n;
+        len -= n;
+        r->left -= n;
+
+        if (r->left == 0) {
+            r->header_len = 0;
+            bool end_stream = type <= 0x01 && (flags & 0x01);  // DATA or HEADERS
+            if (type == 0x07 || (id == stream_id && (type == 0x03 || end_stream))) {
+                ESP_LOGW(TAG, "[Core1] Server ended the long-poll (frame type %u)", type);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Write an HTTP/2 WINDOW_UPDATE frame, returns its size
+ */
+static size_t h2_window_update(uint8_t *out, uint32_t stream_id, uint32_t bytes) {
+    const uint8_t frame[13] = {
+        0x00, 0x00, 0x04, 0x08, 0x00,
+        stream_id >> 24, stream_id >> 16, stream_id >> 8, stream_id,
+        bytes >> 24, bytes >> 16, bytes >> 8, bytes,
+    };
+    memcpy(out, frame, sizeof(frame));
+    return sizeof(frame);
+}
+
 /**
  * @brief Dedicated coordination polling task running on Core 1
  *
@@ -4611,6 +4675,8 @@ static void coordination_poll_task(void *pvParameters) {
 
     uint64_t last_ping_ms = 0;
     uint64_t last_log_ms = 0;
+    uint64_t last_rx_ms = ts_get_time_ms();
+    h2_reader_t h2 = {0};
     uint32_t local_frames_processed = 0;
     int decrypt_fail_count = 0;  // Track consecutive decrypt failures
 
@@ -4679,8 +4745,12 @@ static void coordination_poll_task(void *pvParameters) {
                 if (sent == 3 + (int)enc_len) {
                     last_ping_ms = now_ms;
                     ESP_LOGD(TAG, "[Core1] Sent HTTP/2 PING");
-                } else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-                    ESP_LOGW(TAG, "[Core1] PING send failed: errno=%d", errno);
+                } else {
+                    // The server expects this nonce next, so the session is lost
+                    ESP_LOGW(TAG, "[Core1] PING send failed: sent=%d errno=%d", sent, errno);
+                    ml->coordination.connection_error = true;
+                    xSemaphoreGive(ml->coordination.mutex);
+                    break;
                 }
             }
         }
@@ -4700,6 +4770,7 @@ static void coordination_poll_task(void *pvParameters) {
         if (recv_len > 0) {
             size_t old_buffer_len = buffer_len;
             buffer_len += recv_len;
+            last_rx_ms = now_ms;
 
             // Log what we received for debugging
             ESP_LOGI(TAG, "[Core1] Recv %d bytes (buffer now %u), first 16: %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x",
@@ -4753,41 +4824,35 @@ static void coordination_poll_task(void *pvParameters) {
                                  (unsigned long)try_nonce, (unsigned int)decrypted_len,
                                  (unsigned long)ml->coordination.rx_nonce);
 
-                        // Parse HTTP/2 frame and handle WINDOW_UPDATE if needed
-                        if (decrypted_len >= 9) {
-                            int h2_len = (decrypted[0] << 16) | (decrypted[1] << 8) | decrypted[2];
-                            int h2_type = decrypted[3];
-                            (void)h2_len;  // Suppress unused warning
+                        uint32_t conn_bytes = 0;
+                        uint32_t stream_bytes = 0;
+                        uint32_t stream_id = ml->coordination.longpoll_stream_id;
+                        if (!h2_read(&h2, decrypted, decrypted_len, stream_id, &conn_bytes, &stream_bytes)) {
+                            ml->coordination.connection_error = true;
+                            break;
+                        }
 
-                            // If DATA frame, send WINDOW_UPDATE to maintain flow control
-                            if (h2_type == 0x00 && h2_len > 0) {
-                                uint8_t window_update[13];
-                                window_update[0] = 0x00;
-                                window_update[1] = 0x00;
-                                window_update[2] = 0x04;
-                                window_update[3] = 0x08;  // WINDOW_UPDATE
-                                window_update[4] = 0x00;
-                                window_update[5] = 0x00;
-                                window_update[6] = 0x00;
-                                window_update[7] = 0x00;
-                                window_update[8] = 0x00;  // Stream 0
-                                window_update[9] = (decrypted_len >> 24) & 0xFF;
-                                window_update[10] = (decrypted_len >> 16) & 0xFF;
-                                window_update[11] = (decrypted_len >> 8) & 0xFF;
-                                window_update[12] = decrypted_len & 0xFF;
+                        // Acknowledge the data, or the server stops sending after 64 KB
+                        if (conn_bytes > 0) {
+                            uint8_t updates[26];
+                            size_t updates_len = h2_window_update(updates, 0, conn_bytes);
+                            if (stream_bytes > 0) {
+                                updates_len += h2_window_update(updates + updates_len, stream_id, stream_bytes);
+                            }
 
-                                size_t wu_enc_len = sizeof(window_update) + 16;
-                                uint8_t *wu_buf = buffer + 64;  // Use offset 64-128 for WINDOW_UPDATE (before recv buffer)
+                            size_t wu_enc_len = updates_len + 16;
+                            uint8_t *wu_buf = buffer + 64;  // Use offset 64-128 for WINDOW_UPDATE (before recv buffer)
 
-                                wu_buf[0] = 0x04;
-                                wu_buf[1] = (wu_enc_len >> 8) & 0xFF;
-                                wu_buf[2] = wu_enc_len & 0xFF;
+                            wu_buf[0] = 0x04;
+                            wu_buf[1] = (wu_enc_len >> 8) & 0xFF;
+                            wu_buf[2] = wu_enc_len & 0xFF;
 
-                                esp_err_t wu_enc = noise_encrypt(ml->coordination.tx_key, ml->coordination.tx_nonce++,
-                                                                 NULL, 0, window_update, sizeof(window_update), wu_buf + 3);
-                                if (wu_enc == ESP_OK) {
-                                    send(sock, wu_buf, 3 + wu_enc_len, MSG_DONTWAIT);
-                                }
+                            if (noise_encrypt(ml->coordination.tx_key, ml->coordination.tx_nonce++,
+                                              NULL, 0, updates, updates_len, wu_buf + 3) != ESP_OK ||
+                                send(sock, wu_buf, 3 + wu_enc_len, MSG_DONTWAIT) != 3 + (int)wu_enc_len) {
+                                ESP_LOGW(TAG, "[Core1] WINDOW_UPDATE failed: errno=%d", errno);
+                                ml->coordination.connection_error = true;
+                                break;
                             }
                         }
                     } else {
@@ -4851,6 +4916,14 @@ static void coordination_poll_task(void *pvParameters) {
         fcntl(sock, F_SETFL, flags);
 
         xSemaphoreGive(ml->coordination.mutex);
+
+        if (ts_get_time_ms() - last_rx_ms > TS_COORD_SILENCE_MS) {
+            ESP_LOGW(TAG, "[Core1] No answer from the server, signaling reconnect");
+            ml->coordination.connection_error = true;
+        }
+        if (ml->coordination.connection_error) {
+            break;  // Exit loop - let Core 0 handle reconnection
+        }
 
         // Log stats periodically
         if (now_ms - last_log_ms >= 60000) {

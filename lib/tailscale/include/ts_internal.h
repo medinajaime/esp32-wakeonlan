@@ -39,6 +39,7 @@ extern "C" {
 // Note: Lower values = more responsive but more CPU/heat. Higher = cooler but slower response.
 #define TS_COORD_POLL_INTERVAL_MS  50   // 50ms = 20Hz polling (reduced from 100Hz for thermal stability)
 #define TS_COORD_PING_INTERVAL_MS  5000 // 5 seconds between HTTP/2 PINGs
+#define TS_COORD_SILENCE_MS        60000 // Reconnect if the server answers no PING for this long
 
 /* ============================================================================
  * Internal Constants
@@ -110,6 +111,7 @@ typedef struct {
     bool goaway_received;                          ///< Server sent GOAWAY, need to reconnect
     uint8_t reconnect_attempts;                    ///< Number of reconnect attempts
     uint32_t next_stream_id;                       ///< Next HTTP/2 stream ID (odd numbers: 1, 3, 5, ...)
+    uint32_t longpoll_stream_id;                   ///< Stream that carries the long-poll updates
 
     // Registration info
     uint32_t node_id;                              ///< Our node ID

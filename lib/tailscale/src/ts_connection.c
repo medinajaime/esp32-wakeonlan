@@ -124,10 +124,14 @@ void ts_state_machine(ts_t *ml) {
             if (ret == ESP_OK) {
                 ESP_LOGI(TAG, "Fetched %d peers", ml->peer_count);
                 ts_set_state(ml, TS_STATE_CONFIGURING_WG);
-            } else if (time_in_state > 30000) {
-                // Timeout after 30 seconds (longer for Stream=true mode)
-                ESP_LOGE(TAG, "Peer fetch timeout");
-                ts_set_state(ml, TS_STATE_ERROR);
+            } else {
+                // The session is unusable after a failed fetch, so log in again
+                ESP_LOGW(TAG, "Peer fetch failed: %d, logging in again", ret);
+                ts_coordination_handle_key_rotation(ml);
+                if (login_failures < 6) {
+                    login_failures++;
+                }
+                ts_set_state(ml, TS_STATE_REGISTERING);
             }
             break;
         }
@@ -211,6 +215,9 @@ void ts_state_machine(ts_t *ml) {
             // === Dual-Core Fix: Check for errors from the Core 1 poll task ===
             if (ts_coordination_check_error(ml)) {
                 ESP_LOGW(TAG, "Core 1 poll task detected connection error, reconnecting...");
+                if (time_in_state < 60000 && login_failures < 6) {
+                    login_failures++;
+                }
                 ts_coordination_stop_poll_task(ml);
 
                 // Close the stale socket and mark for reconnection
@@ -287,7 +294,7 @@ void ts_state_machine(ts_t *ml) {
                     if (ret == ESP_ERR_INVALID_STATE) {
                         ts_coordination_stop_poll_task(ml);
                         ts_coordination_handle_key_rotation(ml);
-                        ts_set_state(ml, TS_STATE_ERROR);
+                        ts_set_state(ml, TS_STATE_REGISTERING);
                         break;
                     }
                 }
