@@ -32,6 +32,7 @@
 #include "nvs_flash.h"
 
 #include "ts.h"
+#include "last_failure.h"
 
 static const char *TAG = "wol";
 
@@ -348,6 +349,7 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+    last_failure_start();
 
     /* WiFi */
     ESP_LOGI(TAG, "Connecting to WiFi '%s'...", CONFIG_WOL_WIFI_SSID);
