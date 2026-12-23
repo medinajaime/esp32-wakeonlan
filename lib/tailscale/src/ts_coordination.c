@@ -1823,11 +1823,12 @@ esp_err_t ts_coordination_register(ts_t *ml) {
         }
 
         int payload_read = 0;
+        int timeouts = 0;
         while (payload_read < flen) {
             n = recv(sock, frame_data + payload_read, flen - payload_read, 0);
             if (n > 0) {
                 payload_read += n;
-            } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+            } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK) || ++timeouts > 25) {
                 break;
             } else {
                 vTaskDelay(pdMS_TO_TICKS(50));
