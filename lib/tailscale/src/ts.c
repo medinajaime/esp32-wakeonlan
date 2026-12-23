@@ -324,6 +324,9 @@ esp_err_t ts_update(ts_t *ml) {
         ts_derp_receive(ml);
     }
 
+    // Replies must also go out while logging in again
+    ts_wireguard_process_derp_queue();
+
     return ESP_OK;
 }
 

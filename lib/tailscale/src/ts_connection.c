@@ -49,6 +49,9 @@ void ts_set_state(ts_t *ml, ts_state_t new_state) {
  * State Machine
  * ========================================================================== */
 
+/* Failed logins in a row, not counting network errors. Slows down the retries. */
+static uint8_t login_failures = 0;
+
 void ts_state_machine(ts_t *ml) {
     uint64_t now_ms = ts_get_time_ms();
     uint64_t time_in_state = now_ms - ml->state_enter_time_ms;
@@ -59,10 +62,11 @@ void ts_state_machine(ts_t *ml) {
             break;
 
         case TS_STATE_REGISTERING: {
-            // Rate limit registration attempts to prevent socket exhaustion
-            // Only try once per second, not every 100ms update cycle
+            // Retry every 5 s while the internet is down, and up to every 5 min if
+            // the server keeps refusing us. The rest of the setup stays valid meanwhile.
             static uint64_t last_reg_attempt = 0;
-            if (now_ms - last_reg_attempt < 1000) {
+            uint32_t delay_ms = TS_RECONNECT_DELAY_MS << (login_failures < 6 ? login_failures : 6);
+            if (last_reg_attempt != 0 && now_ms - last_reg_attempt < delay_ms) {
                 break;  // Wait before next attempt
             }
             last_reg_attempt = now_ms;
@@ -79,10 +83,8 @@ void ts_state_machine(ts_t *ml) {
                 // Send MapRequest IMMEDIATELY after registration to keep connection alive
                 // DERPRegion will be 0 initially, we'll update later
                 ts_set_state(ml, TS_STATE_FETCHING_PEERS);
-            } else if (time_in_state > 30000) {
-                // Timeout after 30 seconds (increased from 10s to allow more retries)
-                ESP_LOGE(TAG, "Registration timeout");
-                ts_set_state(ml, TS_STATE_ERROR);
+            } else if (ret == ESP_ERR_INVALID_RESPONSE && login_failures < 6) {
+                login_failures++;
             }
             break;
         }
@@ -200,6 +202,10 @@ void ts_state_machine(ts_t *ml) {
                          (ml->vpn_ip >> 8) & 0xFF, ml->vpn_ip & 0xFF,
                          (unsigned long)ml->coordination.frames_processed);
                 last_alive_log = now_ms;
+            }
+
+            if (time_in_state > 60000) {
+                login_failures = 0;
             }
 
             // === Dual-Core Fix: Check for errors from the Core 1 poll task ===

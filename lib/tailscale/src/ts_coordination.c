@@ -2340,10 +2340,9 @@ esp_err_t ts_coordination_register(ts_t *ml) {
     }
 
     if (!json_data || json_len == 0) {
-        ESP_LOGW(TAG, "No JSON data found in response");
+        ESP_LOGE(TAG, "No JSON data found in response");
         free(h2_buffer);
-        close(sock);
-        ret = ESP_OK;  // Not an error, just no data yet
+        ret = ESP_FAIL;
         goto cleanup;
     }
 
@@ -2369,6 +2368,7 @@ esp_err_t ts_coordination_register(ts_t *ml) {
     if (!root) {
         ESP_LOGE(TAG, "Failed to parse JSON response");
         free(h2_buffer);
+        ret = ESP_FAIL;
         goto cleanup;
     }
 
@@ -2378,6 +2378,7 @@ esp_err_t ts_coordination_register(ts_t *ml) {
         ESP_LOGE(TAG, "Registration error: %s", error->valuestring);
         cJSON_Delete(root);
         free(h2_buffer);
+        ret = ESP_ERR_INVALID_RESPONSE;
         goto cleanup;
     }
 
@@ -2386,6 +2387,10 @@ esp_err_t ts_coordination_register(ts_t *ml) {
     if (auth_url && cJSON_IsString(auth_url) && strlen(auth_url->valuestring) > 0) {
         ESP_LOGW(TAG, "Device needs authorization! Visit: %s", auth_url->valuestring);
         // For pre-auth keys, this shouldn't happen
+        cJSON_Delete(root);
+        free(h2_buffer);
+        ret = ESP_ERR_INVALID_RESPONSE;
+        goto cleanup;
     }
 
     // Check machine authorization status
