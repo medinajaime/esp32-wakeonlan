@@ -140,7 +140,7 @@ void ts_state_machine(ts_t *ml) {
                 static bool derp_connect_started = false;
                 if (!derp_connect_started) {
                     ESP_LOGI(TAG, "Connecting to DERP relay FIRST (for reliable handshakes)...");
-                    ts_derp_connect(ml);
+                    ts_derp_reconnect(ml);  // Also frees what a dropped connection left behind
                     derp_connect_started = true;
                 }
                 // Wait for DERP to connect before adding peers
@@ -349,8 +349,8 @@ void ts_state_machine(ts_t *ml) {
                     static uint64_t last_derp_retry = 0;
                     if (now_ms - last_derp_retry >= 10000) {  // Retry every 10s
                         ESP_LOGW(TAG, "DERP disconnected, attempting reconnect...");
-                        ts_derp_connect(ml);
-                        last_derp_retry = now_ms;
+                        ts_derp_reconnect(ml);
+                        last_derp_retry = ts_get_time_ms();  // An attempt can take over a minute
                     }
                 }
             }
