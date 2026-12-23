@@ -86,6 +86,8 @@ function Find-EspIdfExport {
     }
 
     $candidates += @(
+        # Created by EIM, which setup uses to install ESP-IDF
+        "C:\Espressif\tools\Microsoft.$IdfVersion.PowerShell_profile.ps1",
         (Join-Path $HOME "esp\esp-idf\export.ps1"),
         (Join-Path $HOME "esp-idf\export.ps1"),
         (Join-Path $HOME "Desktop\esp-idf\export.ps1"),
@@ -111,7 +113,10 @@ function Ensure-EspIdf {
     $exportScript = Find-EspIdfExport
     if ($exportScript) {
         Write-Info "Activating ESP-IDF environment from $exportScript"
+        # These scripts expect to continue after harmless errors
+        $ErrorActionPreference = "Continue"
         . $exportScript
+        $ErrorActionPreference = "Stop"
         if (Test-Command "idf.py") {
             Write-Ok "ESP-IDF environment activated"
             return
@@ -145,11 +150,14 @@ function Ensure-EspIdf {
     $exportScript = Find-EspIdfExport
     if ($exportScript) {
         Write-Info "Activating ESP-IDF environment from $exportScript"
+        # These scripts expect to continue after harmless errors
+        $ErrorActionPreference = "Continue"
         . $exportScript
+        $ErrorActionPreference = "Stop"
     }
 
     if (-not (Test-Command "idf.py")) {
-        throw "ESP-IDF installed, but idf.py is still unavailable. Open the ESP-IDF PowerShell shortcut or rerun this script from a new PowerShell window."
+        throw "ESP-IDF installed, but idf.py is still unavailable. Open the IDF_PowerShell shortcut on your desktop and rerun this script there."
     }
 
     Write-Ok "ESP-IDF environment activated"
