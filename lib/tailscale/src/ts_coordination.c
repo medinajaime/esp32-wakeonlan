@@ -3798,17 +3798,30 @@ esp_err_t ts_coordination_heartbeat(ts_t *ml) {
     // Build HPACK headers for /machine/map
     uint8_t hpack_headers[256];
     int hpack_len = 0;
-    hpack_headers[hpack_len++] = 0x82;  // :method = POST
-    hpack_headers[hpack_len++] = 0x84;  // :path = /machine/map (indexed)
-    static const char *path_value = "/machine/map";
-    hpack_headers[hpack_len++] = 0x04;
-    hpack_headers[hpack_len++] = strlen(path_value);
-    memcpy(hpack_headers + hpack_len, path_value, strlen(path_value));
-    hpack_len += strlen(path_value);
-    hpack_headers[hpack_len++] = 0x86;  // :scheme = https
-    static const char *ct_value = "application/json";
-    hpack_headers[hpack_len++] = 0x1f;
-    hpack_headers[hpack_len++] = 0x10;
+    hpack_headers[hpack_len++] = 0x83;  // :method: POST
+    hpack_headers[hpack_len++] = 0x86;  // :scheme: http
+
+    // :path: /machine/map
+    hpack_headers[hpack_len++] = 0x44;
+    const char *path = "/machine/map";
+    hpack_headers[hpack_len++] = strlen(path);
+    memcpy(hpack_headers + hpack_len, path, strlen(path));
+    hpack_len += strlen(path);
+
+    // :authority: controlplane.tailscale.com
+    hpack_headers[hpack_len++] = 0x41;
+    const char *authority = TAILSCALE_CONTROL_HOST;
+    hpack_headers[hpack_len++] = strlen(authority);
+    memcpy(hpack_headers + hpack_len, authority, strlen(authority));
+    hpack_len += strlen(authority);
+
+    // content-type: application/json
+    hpack_headers[hpack_len++] = 0x00;
+    const char *ct_name = "content-type";
+    hpack_headers[hpack_len++] = strlen(ct_name);
+    memcpy(hpack_headers + hpack_len, ct_name, strlen(ct_name));
+    hpack_len += strlen(ct_name);
+    const char *ct_value = "application/json";
     hpack_headers[hpack_len++] = strlen(ct_value);
     memcpy(hpack_headers + hpack_len, ct_value, strlen(ct_value));
     hpack_len += strlen(ct_value);
@@ -3879,12 +3892,20 @@ esp_err_t ts_coordination_heartbeat(ts_t *ml) {
     }
     memcpy(plaintext, enc_buf + 3, total_h2_len);
 
+    // The poll task sends on this socket too, and frames must go out in nonce order
+    if (xSemaphoreTake(ml->coordination.mutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        free(plaintext);
+        free(enc_buf);
+        return ESP_ERR_TIMEOUT;
+    }
+
     esp_err_t ret = noise_encrypt(ml->coordination.tx_key, ml->coordination.tx_nonce++,
                                   NULL, 0,  // No associated data for transport messages
                                   plaintext, total_h2_len,
                                   enc_buf + 3);  // Ciphertext goes after 3-byte header
     free(plaintext);
     if (ret != ESP_OK) {
+        xSemaphoreGive(ml->coordination.mutex);
         free(enc_buf);
         ESP_LOGE(TAG, "Failed to encrypt heartbeat");
         return ret;
@@ -3893,6 +3914,7 @@ esp_err_t ts_coordination_heartbeat(ts_t *ml) {
     // Send: 3-byte header + encrypted payload (plaintext + MAC)
     int send_len = 3 + enc_len;
     int sent = send(sock, enc_buf, send_len, 0);
+    xSemaphoreGive(ml->coordination.mutex);
     free(enc_buf);
 
     if (sent != send_len) {
