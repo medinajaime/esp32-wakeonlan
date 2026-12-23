@@ -55,7 +55,7 @@ examples:
         """
     )
     parser.add_argument(
-        "esp32_ip", nargs="?", default=default_ip,
+        "esp32_ip", nargs="?",
         help="ESP32 Tailscale VPN IP"
              + (f" (default: {default_ip})" if default_ip else " (required on first use)")
     )
@@ -75,8 +75,9 @@ examples:
 
     if args.save_ip:
         save_default_ip(args.save_ip)
-        if not args.esp32_ip:
-            args.esp32_ip = args.save_ip
+        default_ip = args.save_ip
+
+    args.esp32_ip = args.esp32_ip or default_ip
 
     if not args.esp32_ip:
         parser.error(
