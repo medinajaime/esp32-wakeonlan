@@ -39,6 +39,42 @@ static const char *TAG = "wol";
  * WiFi
  * ========================================================================== */
 
+static uint8_t s_last_wifi_failure = 0;
+
+static void explain_wifi_failure(uint8_t reason)
+{
+    /* The same failure repeats on every retry, so explain it once */
+    if (reason == s_last_wifi_failure) {
+        return;
+    }
+    s_last_wifi_failure = reason;
+
+    switch (reason) {
+    case WIFI_REASON_NO_AP_FOUND:
+        ESP_LOGE(TAG, "WiFi network '%s' not found. Check the name, and that it is a 2.4 GHz network.",
+                 CONFIG_WOL_WIFI_SSID);
+        break;
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_AUTH_FAIL:
+        ESP_LOGE(TAG, "Could not log in to WiFi '%s'. The password may be wrong.",
+                 CONFIG_WOL_WIFI_SSID);
+        break;
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+        ESP_LOGE(TAG, "WiFi '%s' uses different security. Check the password, and leave it empty only for open networks.",
+                 CONFIG_WOL_WIFI_SSID);
+        break;
+    case WIFI_REASON_AUTH_EXPIRE:
+        ESP_LOGW(TAG, "WiFi '%s' did not answer in time. The signal may be weak, or the password wrong.",
+                 CONFIG_WOL_WIFI_SSID);
+        break;
+    default:
+        ESP_LOGW(TAG, "WiFi disconnected (reason %d)", reason);
+        break;
+    }
+}
+
 static EventGroupHandle_t s_wifi_event_group;
 #define WIFI_CONNECTED_BIT  BIT0
 #define WIFI_FAIL_BIT       BIT1
@@ -51,6 +87,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base,
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        explain_wifi_failure(((wifi_event_sta_disconnected_t *)data)->reason);
         if (retries < 20) {
             esp_wifi_connect();
             retries++;
@@ -59,6 +96,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base,
             xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        s_last_wifi_failure = 0;
         ip_event_got_ip_t *ev = (ip_event_got_ip_t *)data;
         ESP_LOGI(TAG, "WiFi connected: " IPSTR, IP2STR(&ev->ip_info.ip));
         retries = 0;
