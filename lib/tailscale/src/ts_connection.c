@@ -273,6 +273,18 @@ void ts_state_machine(ts_t *ml) {
                 break;
             }
 
+            // Only a login fetches the device list, so log in again when there is a new device
+            static uint64_t last_device_login = 0;
+            if (ml->coordination.new_device_seen && time_in_state > 10000 &&
+                (last_device_login == 0 || now_ms - last_device_login > 120000)) {
+                ESP_LOGI(TAG, "New device on the network, logging in again to add it");
+                last_device_login = now_ms;
+                ts_coordination_stop_poll_task(ml);
+                ts_coordination_handle_key_rotation(ml);
+                ts_set_state(ml, TS_STATE_REGISTERING);
+                break;
+            }
+
             // Check session health periodically
             esp_err_t session_ret = ts_coordination_check_session(ml);
             if (session_ret != ESP_OK) {

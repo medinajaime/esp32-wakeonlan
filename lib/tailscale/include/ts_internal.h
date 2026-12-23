@@ -129,6 +129,8 @@ typedef struct {
     uint8_t *psram_buffer;                         ///< 64KB buffer in PSRAM for large MapResponses
     volatile bool poll_task_running;               ///< Flag to signal task to stop
     volatile bool connection_error;                ///< Flag set by poll task when connection fails
+    bool peers_skipped;                            ///< The last login had devices we could not add
+    volatile bool new_device_seen;                 ///< Flag set by poll task when an unknown device appears
     volatile uint32_t frames_processed;            ///< Counter for frames processed by poll task
 } ts_coordination_t;
 

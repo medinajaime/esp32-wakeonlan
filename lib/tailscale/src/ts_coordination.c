@@ -3444,6 +3444,7 @@ esp_err_t ts_coordination_fetch_peers(ts_t *ml) {
         }
 
         ml->peer_count = added_peers;
+        ml->coordination.peers_skipped = added_peers < json_peer_count;
         ESP_LOGI(TAG, "Parsed %d peers into peer table", added_peers);
     }
 
@@ -3507,7 +3508,7 @@ esp_err_t ts_coordination_fetch_peers(ts_t *ml) {
     cJSON_AddBoolToObject(longpoll_req, "Stream", true);
     cJSON_AddBoolToObject(longpoll_req, "KeepAlive", true);  // CRITICAL: Required for Stream=true!
     cJSON_AddStringToObject(longpoll_req, "Compress", "");   // Disable compression - empty string means no compression
-    cJSON_AddBoolToObject(longpoll_req, "OmitPeers", true);  // We already have peers
+    // Peers are not omitted, so that we notice devices added later
 
     char *longpoll_str = cJSON_PrintUnformatted(longpoll_req);
     cJSON_Delete(longpoll_req);
@@ -4618,7 +4619,47 @@ typedef struct {
     uint8_t header[9];
     uint8_t header_len;
     uint32_t left;  // Payload bytes still to come
+    uint8_t key_len;        // Characters matched of "nodekey:<64 hex digits>
+    uint8_t key[32];
 } h2_reader_t;
+
+/**
+ * @brief Look for the node key of a device that was not there when we logged in
+ *
+ * Works on a stream of any chunk size, so nothing has to be buffered or parsed.
+ */
+static bool find_new_device(h2_reader_t *r, const ts_t *ml, const uint8_t *data, size_t len) {
+    static const char prefix[] = "\"nodekey:";
+    const uint8_t prefix_len = sizeof(prefix) - 1;
+    bool found = false;
+
+    for (size_t n = 0; n < len; n++) {
+        char c = data[n];
+        if (r->key_len < prefix_len) {
+            r->key_len = c == prefix[r->key_len] ? r->key_len + 1 : (c == '"');
+            continue;
+        }
+
+        int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (digit < 0) {
+            r->key_len = (c == '"');
+            continue;
+        }
+        uint8_t pos = r->key_len++ - prefix_len;
+        r->key[pos / 2] = (r->key[pos / 2] << 4) | digit;
+        if (pos < 63) {
+            continue;
+        }
+
+        r->key_len = 0;
+        bool known = memcmp(r->key, ml->wireguard.public_key, 32) == 0;
+        for (int i = 0; i < ml->peer_count && !known; i++) {
+            known = memcmp(r->key, ml->peers[i].public_key, 32) == 0;
+        }
+        found |= !known;
+    }
+    return found;
+}
 
 /**
  * @brief Step through received HTTP/2 data
@@ -4628,7 +4669,7 @@ typedef struct {
  *
  * @return false if the server ended the long-poll stream or the connection
  */
-static bool h2_read(h2_reader_t *r, const uint8_t *data, size_t len, uint32_t stream_id,
+static bool h2_read(h2_reader_t *r, ts_t *ml, const uint8_t *data, size_t len, uint32_t stream_id,
                     uint32_t *conn_bytes, uint32_t *stream_bytes) {
     while (len > 0) {
         if (r->header_len < sizeof(r->header)) {
@@ -4650,6 +4691,10 @@ static bool h2_read(h2_reader_t *r, const uint8_t *data, size_t len, uint32_t st
             *conn_bytes += n;
             if (id == stream_id) {
                 *stream_bytes += n;
+                // Devices we had to skip would look new every time
+                if (find_new_device(r, ml, data, n) && !ml->coordination.peers_skipped) {
+                    ml->coordination.new_device_seen = true;
+                }
             }
         }
         data += n;
@@ -4849,7 +4894,7 @@ static void coordination_poll_task(void *pvParameters) {
                         uint32_t conn_bytes = 0;
                         uint32_t stream_bytes = 0;
                         uint32_t stream_id = ml->coordination.longpoll_stream_id;
-                        if (!h2_read(&h2, decrypted, decrypted_len, stream_id, &conn_bytes, &stream_bytes)) {
+                        if (!h2_read(&h2, ml, decrypted, decrypted_len, stream_id, &conn_bytes, &stream_bytes)) {
                             ml->coordination.connection_error = true;
                             break;
                         }
@@ -4994,6 +5039,7 @@ esp_err_t ts_coordination_start_poll_task(ts_t *ml) {
 
     ml->coordination.poll_task_running = true;
     ml->coordination.connection_error = false;
+    ml->coordination.new_device_seen = false;
     ml->coordination.frames_processed = 0;
 
     // Create task pinned to Core 1 with highest priority
