@@ -23,6 +23,8 @@ magic packet on your local network.
 Any standard ESP32 dev board should work. The project is tuned for a classic
 ESP32 without PSRAM, such as a NodeMCU-32S / ESP32S.
 
+The ESP32 needs 2.4 GHz WiFi. It can't connect to 5 GHz networks.
+
 WoL requires the target PC to be connected by Ethernet. Most WiFi NICs do not
 support Wake-on-LAN magic packets.
 
