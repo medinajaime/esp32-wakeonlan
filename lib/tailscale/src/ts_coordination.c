@@ -2393,6 +2393,9 @@ esp_err_t ts_coordination_register(ts_t *ml) {
     if (machine_auth && cJSON_IsBool(machine_auth)) {
         bool is_authorized = cJSON_IsTrue(machine_auth);
         ESP_LOGI(TAG, "Machine authorized: %s", is_authorized ? "YES" : "NO");
+        if (!is_authorized) {
+            ESP_LOGW(TAG, "Approve this device at https://login.tailscale.com/admin/machines, then restart the ESP32");
+        }
     }
 
     // Extract user information
