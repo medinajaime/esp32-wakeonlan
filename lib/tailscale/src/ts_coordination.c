@@ -105,7 +105,7 @@ typedef struct {
  * ========================================================================== */
 
 /**
- * @brief Log hex bytes for debugging crypto operations
+ * @brief Log hex bytes for debugging crypto operations, off by default as they include keys
  * NOTE: Using %u instead of %zu because nano printf doesn't support %zu
  */
 static void log_hex(const char *label, const uint8_t *data, size_t len) {
@@ -121,9 +121,9 @@ static void log_hex(const char *label, const uint8_t *data, size_t len) {
     }
     hex[hex_len * 2] = '\0';
     if (len > 32) {
-        ESP_LOGI(TAG, "%s (%u bytes): %s...", label, (unsigned int)len, hex);
+        ESP_LOGD(TAG, "%s (%u bytes): %s...", label, (unsigned int)len, hex);
     } else {
-        ESP_LOGI(TAG, "%s (%u bytes): %s", label, (unsigned int)len, hex);
+        ESP_LOGD(TAG, "%s (%u bytes): %s", label, (unsigned int)len, hex);
     }
 }
 
@@ -993,7 +993,6 @@ esp_err_t ts_coordination_register(ts_t *ml) {
     size_t msg1_len = noise_write_message_1(&noise, TAILSCALE_PROTOCOL_VERSION, msg1);
 
     ESP_LOGI(TAG, "Generated Noise message 1: %u bytes (should be 101)", (unsigned int)msg1_len);
-    ESP_LOGI(TAG, "Registration payload will be sent after handshake: %s", payload);
 
     // Step 1: Establish plain TCP connection to port 80 (HTTP mode - happy path)
     // Tailscale uses HTTP on port 80 as the primary protocol, with HTTPS on 443 as fallback
@@ -1921,7 +1920,6 @@ esp_err_t ts_coordination_register(ts_t *ml) {
     if (g_has_node_key_challenge) {
         ESP_LOGI(TAG, "Computing NodeKeyChallengeResponse...");
         log_hex("  Challenge pubkey", g_node_key_challenge, 32);
-        log_hex("  Our WG privkey", ml->wireguard.private_key, 32);
 
         // Compute X25519 shared secret: response = DH(wg_private, challenge_pub)
         // Per RFC 7748, clear high bit of public key for compatibility
@@ -1968,8 +1966,7 @@ esp_err_t ts_coordination_register(ts_t *ml) {
     }
 
     size_t json_payload_len = strlen(reg_req_str);
-    ESP_LOGI(TAG, "RegisterRequest payload (%u bytes): %.200s%s",
-             (unsigned int)json_payload_len, reg_req_str, json_payload_len > 200 ? "..." : "");
+    ESP_LOGI(TAG, "RegisterRequest payload: %u bytes", (unsigned int)json_payload_len);  // Contains the auth key
 
     // Build HTTP/2 HEADERS frame (simplified - no HPACK compression)
     // Frame format: 9-byte header + payload
