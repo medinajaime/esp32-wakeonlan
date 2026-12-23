@@ -294,6 +294,7 @@ int ts_disco_get_socket(void);  // Get DISCO socket fd for magicsock mode
 
 // WireGuard wrapper (will integrate with WireGuard-ESP32-Arduino)
 esp_err_t ts_wireguard_init(ts_t *ml);
+bool ts_wireguard_check_login(ts_t *ml, bool accepted, bool expired, bool refused);  // Handles an expired node key, may restart
 esp_err_t ts_wireguard_deinit(ts_t *ml);
 esp_err_t ts_wireguard_add_peer(ts_t *ml, const ts_peer_t *peer);
 esp_err_t ts_wireguard_update_endpoint(ts_t *ml, uint32_t vpn_ip,

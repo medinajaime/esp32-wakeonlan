@@ -94,7 +94,7 @@ Both setup scripts prompt for the same firmware settings:
 | --- | --- | --- |
 | `WOL_WIFI_SSID` | none | WiFi network name |
 | `WOL_WIFI_PASSWORD` | none | WiFi password |
-| `WOL_TAILSCALE_AUTH_KEY` | none | Tailscale auth key |
+| `WOL_TAILSCALE_AUTH_KEY` | none | Tailscale auth key (reusable is recommended, with Ephemeral off) |
 | `WOL_TARGET_MAC` | none | Target PC Ethernet MAC, such as `AA:BB:CC:DD:EE:FF` |
 | `WOL_DEVICE_NAME` | `esp32-wol` | Tailscale device name |
 | `WOL_LISTEN_PORT` | `9999` | UDP trigger port |
@@ -136,6 +136,10 @@ The Linux setup script also installs `scripts/wake-pc` to `~/.local/bin`:
 wake-pc --save <esp32-tailscale-ip>
 wake-pc
 ```
+
+Tip: to stop the ESP32's Tailscale login from expiring, find it in the
+[machines list](https://login.tailscale.com/admin/machines) and choose
+**Disable key expiry**.
 
 ## Target PC Setup
 

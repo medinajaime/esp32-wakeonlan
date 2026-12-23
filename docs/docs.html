@@ -442,7 +442,7 @@ WakeOnLan=magic</code></pre>
         <tr>
           <td><code>WOL_TAILSCALE_AUTH_KEY</code></td>
           <td><em>placeholder</em></td>
-          <td>Auth key from Tailscale admin console. Use a reusable ephemeral key.</td>
+          <td>Auth key from Tailscale admin console. A reusable key is recommended, with Ephemeral off.</td>
         </tr>
         <tr>
           <td><code>WOL_DEVICE_NAME</code></td>
@@ -473,12 +473,12 @@ WakeOnLan=magic</code></pre>
     <ol>
       <li>Go to <a href="https://login.tailscale.com/admin/settings/keys" target="_blank">tailscale.com/admin/settings/keys</a></li>
       <li>Click <strong>Generate auth key</strong></li>
-      <li>Check <strong>Reusable</strong> and <strong>Ephemeral</strong></li>
+      <li>Leave <strong>Ephemeral</strong> off. <strong>Reusable</strong> is recommended, so the same key works if you set up again</li>
       <li>Copy the key — it looks like <code>tskey-auth-kXXXXXXX-XXXXXXXXXX</code></li>
     </ol>
 
     <div class="callout">
-      <strong>Tip:</strong> Use an <em>ephemeral</em> key so the device is automatically removed from your admin panel if it goes offline for more than a few minutes. This keeps your device list clean.
+      <strong>Tip:</strong> After the ESP32 connects, open it in the <a href="https://login.tailscale.com/admin/machines" target="_blank">machines list</a> and choose <strong>Disable key expiry</strong>. Otherwise it stops working after about 180 days: it has to log in again, and auth keys last 90 days at most.
     </div>
 
     <!-- ── Building & Flashing ────────────────────────── -->
