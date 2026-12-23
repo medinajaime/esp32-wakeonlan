@@ -107,13 +107,14 @@ static void wifi_init(void)
  * ========================================================================== */
 
 /**
- * Parse "AA:BB:CC:DD:EE:FF" into 6 bytes.  Returns true on success.
+ * Parse "AA:BB:CC:DD:EE:FF" or "AA-BB-CC-DD-EE-FF" into 6 bytes.  Returns true on success.
  */
 static bool parse_mac(const char *str, uint8_t mac[6])
 {
-    int n = sscanf(str, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
-                   &mac[0], &mac[1], &mac[2], &mac[3], &mac[4], &mac[5]);
-    return n == 6;
+    return sscanf(str, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
+                  &mac[0], &mac[1], &mac[2], &mac[3], &mac[4], &mac[5]) == 6 ||
+           sscanf(str, "%hhx-%hhx-%hhx-%hhx-%hhx-%hhx",
+                  &mac[0], &mac[1], &mac[2], &mac[3], &mac[4], &mac[5]) == 6;
 }
 
 /**
