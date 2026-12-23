@@ -253,7 +253,8 @@ temporary guided configuration is applied cleanly.
 - DERP-only connectivity is expected for many home networks.
 - One ESP32 wakes one configured target MAC.
 - Any allowed Tailscale peer can trigger wake unless restricted by Tailscale ACLs.
-- The no-PSRAM ESP32 heap is tight; reduce `CONFIG_TS_COORD_BUFFER_SIZE_KB` if needed.
+- The ESP32 talks to at most 10 Tailscale devices. On a larger network, some of
+  them may not be able to wake the PC.
 
 ## License
 

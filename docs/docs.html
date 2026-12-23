@@ -415,9 +415,10 @@ sudo ethtool -s eth0 wol g
 
 # Persist with systemd-networkd: create /etc/systemd/network/10-wol.link
 [Match]
-MACAddress=10:FF:E0:08:CC:4C
+MACAddress=AA:BB:CC:DD:EE:FF
 
 [Link]
+NamePolicy=keep kernel database onboard slot path
 WakeOnLan=magic</code></pre>
 
     <div class="callout warning">
@@ -589,7 +590,7 @@ for i in $(seq 1 25); do
 done</code></pre>
 
     <div class="callout">
-      <strong>Note:</strong> The manual <code>nc</code> approach doesn't receive the ACK. Use <code>scripts/wake-pc</code> for reliable confirmation.
+      <strong>Note:</strong> <code>nc</code> prints <code>ok</code> when the ESP32 confirms. <code>scripts/wake-pc</code> stops as soon as that happens.
     </div>
 
     <!-- ── Architecture ───────────────────────────────── -->
@@ -615,15 +616,15 @@ done</code></pre>
     <table>
       <thead><tr><th>State</th><th>What happens</th></tr></thead>
       <tbody>
-        <tr><td><code>REGISTERING</code></td><td>TLS 1.2 HTTPS POST to <code>controlplane.tailscale.com</code>. Sends WireGuard public key + auth key. Receives Tailscale VPN IP (100.x.x.x).</td></tr>
+        <tr><td><code>REGISTERING</code></td><td>Connects to <code>controlplane.tailscale.com</code> on port 80, encrypted with the Noise protocol. Sends WireGuard public key + auth key. Receives Tailscale VPN IP (100.x.x.x).</td></tr>
         <tr><td><code>FETCHING_PEERS</code></td><td>HTTP/2 long-poll (<code>/machine/map</code>). Receives peer list as JSON. cJSON parses it — this is the peak memory moment (~16 KB minimum free heap).</td></tr>
         <tr><td><code>CONFIGURING_WG</code></td><td>Programs wireguard-lwip with each peer's public key and allowed IPs.</td></tr>
         <tr><td><code>CONNECTED</code></td><td>WireGuard is up. Transitions to MONITORING immediately.</td></tr>
-        <tr><td><code>MONITORING</code></td><td>Steady state. Sends WireGuard keepalives. UDP socket accepts triggers. Transitions back to REGISTERING when the coordination server closes the connection (~10–12 s).</td></tr>
+        <tr><td><code>MONITORING</code></td><td>Steady state. Sends WireGuard keepalives. UDP socket accepts triggers. Transitions back to REGISTERING when the connection to the coordination server is lost.</td></tr>
       </tbody>
     </table>
 
-    <p>The <strong>WireGuard netif is never torn down</strong> during a normal coordination reconnect — only if the device enters ERROR state. This means the UDP socket stays valid and can receive triggers even during the ~12-second reconnection window.</p>
+    <p>The <strong>WireGuard netif is never torn down</strong> during a normal coordination reconnect — only if the device enters ERROR state. This means the UDP socket stays valid and can receive triggers even while reconnecting.</p>
 
     <h2 id="wireguard-derp">WireGuard &amp; DERP</h2>
 
@@ -699,10 +700,10 @@ Bytes 6–101 : &lt;target MAC&gt; × 16          (MAC repeated 16 times)</code>
 
     <h2 id="reconnection">Reconnection Behaviour</h2>
 
-    <p>The Tailscale coordination server closes the HTTP/2 long-poll connection every 10–12 seconds. This is normal. When it happens:</p>
+    <p>The connection to the Tailscale coordination server can drop, for example when your internet connection does. When it happens:</p>
     <ol>
       <li>The firmware transitions <code>MONITORING → REGISTERING</code></li>
-      <li>Re-registers and re-fetches the peer list (~12 s total)</li>
+      <li>Registers again and fetches the peer list</li>
       <li>Returns to <code>MONITORING</code></li>
     </ol>
 
@@ -713,16 +714,17 @@ Bytes 6–101 : &lt;target MAC&gt; × 16          (MAC repeated 16 times)</code>
       <li>When coordination comes back up, the socket is refreshed (new WireGuard handshakes + CallMeMaybe to all peers)</li>
     </ul>
 
-    <p>The <code>wake-pc</code> script's 25-second retry window is designed to cover one full reconnect cycle, guaranteeing delivery.</p>
+    <p>The <code>wake-pc</code> script keeps trying for 25 seconds, which is usually enough for one reconnect.</p>
 
     <!-- ── Troubleshooting ────────────────────────────── -->
 
     <h2 id="troubleshooting">Troubleshooting</h2>
 
-    <h3>ESP32 crashes on boot (heap overflow)</h3>
-    <p>Reduce the coordination buffer. In <code>sdkconfig.defaults</code>:</p>
-    <pre><code>CONFIG_TS_COORD_BUFFER_SIZE_KB=12</code></pre>
-    <p>Then delete <code>sdkconfig</code> and rebuild.</p>
+    <h3>ESP32 keeps restarting</h3>
+    <ul>
+      <li>Try another USB cable and power supply. WiFi needs short bursts of power that weak ones can't deliver.</li>
+      <li>Check the serial monitor for the reason, such as a wrong WiFi password</li>
+    </ul>
 
     <h3>Device doesn't appear in Tailscale admin console</h3>
     <ul>
@@ -749,7 +751,7 @@ Bytes 6–101 : &lt;target MAC&gt; × 16          (MAC repeated 16 times)</code>
     </ul>
 
     <h3>DISCO socket errors in serial output</h3>
-    <pre><code>E ml_disco: disco_send_udp4: socket not initialized!</code></pre>
+    <pre><code>E ts_disco: disco_send_udp4: socket not initialized!</code></pre>
     <p>This is non-fatal. DISCO is used for direct UDP path optimisation (bypassing the DERP relay). If it fails, the firmware falls back to DERP, which works reliably for WoL purposes. You can ignore these messages.</p>
 
     <!-- ── Limitations ────────────────────────────────── -->
@@ -772,8 +774,8 @@ Bytes 6–101 : &lt;target MAC&gt; × 16          (MAC repeated 16 times)</code>
           <td>Any device on your Tailscale network can trigger a wake. Use Tailscale ACL rules to restrict access if needed.</td>
         </tr>
         <tr>
-          <td>Coordination reconnects every ~12 s</td>
-          <td>The Tailscale coordination server closes the long-poll HTTP/2 connection frequently. This is a server-side behaviour; the device handles it gracefully.</td>
+          <td>10 Tailscale devices</td>
+          <td>The ESP32 talks to at most 10 devices. On a larger network, some of them may not be able to wake the PC.</td>
         </tr>
         <tr>
           <td>No PSRAM support</td>
