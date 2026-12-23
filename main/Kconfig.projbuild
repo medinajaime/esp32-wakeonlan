@@ -30,7 +30,7 @@ menu "Wake-on-LAN Configuration"
         string "Target PC MAC Address"
         default "AA:BB:CC:DD:EE:FF"
         help
-            Ethernet MAC address of the NIC to wake (colon-separated hex).
+            Ethernet MAC address of the NIC to wake (hex, separated by colons or dashes).
             On Linux: ip link show   or   cat /sys/class/net/<iface>/address
             On Windows: ipconfig /all
 
