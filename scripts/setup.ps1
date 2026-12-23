@@ -327,6 +327,7 @@ function Test-Settings {
     param([hashtable]$Settings)
 
     $valid = $true
+    $Settings.TARGET_MAC = $Settings.TARGET_MAC -replace "-", ":"  # Windows shows it with dashes
     if ([string]::IsNullOrWhiteSpace($Settings.WIFI_SSID)) {
         Write-Err "WiFi SSID cannot be empty."
         $valid = $false
