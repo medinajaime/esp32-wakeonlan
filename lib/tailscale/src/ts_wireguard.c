@@ -70,6 +70,7 @@ static ts_t *queued_ml_ctx = NULL;
 #define NVS_KEY_WG_PUBLIC   "wg_public"
 #define NVS_KEY_DISCO_PRI   "disco_pri"
 #define NVS_KEY_DISCO_PUB   "disco_pub"
+#define NVS_KEY_BOOT_COUNT  "boot_count"
 
 /* ============================================================================
  * Helper Functions
@@ -175,6 +176,34 @@ static esp_err_t load_or_generate_keys(ts_t *ml) {
 }
 
 /**
+ * @brief Count this boot in NVS so handshake timestamps keep increasing
+ */
+static void update_boot_count(void) {
+    static bool counted = false;
+    if (counted) {
+        return;
+    }
+
+    nvs_handle_t nvs;
+    esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (ret == ESP_OK) {
+        uint32_t boots = 0;
+        nvs_get_u32(nvs, NVS_KEY_BOOT_COUNT, &boots);
+        boots++;
+        ret = nvs_set_u32(nvs, NVS_KEY_BOOT_COUNT, boots);
+        if (ret == ESP_OK) {
+            ret = nvs_commit(nvs);
+        }
+        nvs_close(nvs);
+        wireguard_set_boot_count(boots);
+        counted = true;
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to save boot count: %d", ret);
+    }
+}
+
+/**
  * @brief Convert binary key to base64 string using mbedtls
  */
 static esp_err_t key_to_base64(const uint8_t *key, char *base64_out, size_t out_len) {
@@ -235,6 +264,8 @@ esp_err_t ts_wireguard_init(ts_t *ml) {
         ESP_LOGE(TAG, "Failed to load/generate keys: %d", key_ret);
         return key_ret;
     }
+
+    update_boot_count();
 
     // Convert private key to base64 for wireguard-lwip (store in persistent struct)
     esp_err_t b64_ret = key_to_base64(ml->wireguard.private_key, ml->wireguard.private_key_b64,
