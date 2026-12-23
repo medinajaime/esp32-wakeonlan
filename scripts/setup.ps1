@@ -316,6 +316,7 @@ function Read-Settings {
     }
     $Settings.WIFI_PASSWORD = Read-Secret "  WiFi password" $Settings.WIFI_PASSWORD
     Write-Info "Get an auth key at https://login.tailscale.com/admin/settings/keys"
+    Write-Info "Tip: a reusable key also works if you set this up again. Leave Ephemeral off."
     $Settings.TAILSCALE_AUTH_KEY = (Read-Secret "  Tailscale auth key" $Settings.TAILSCALE_AUTH_KEY).Trim()
     $Settings.TARGET_MAC = Read-Default "  Target PC MAC address" $Settings.TARGET_MAC
     $Settings.DEVICE_NAME = Read-Default "  Device name" $Settings.DEVICE_NAME
@@ -467,6 +468,12 @@ try {
     Write-Host ""
     Write-Host "Then wake your PC from any Tailscale peer by sending UDP traffic to:"
     Write-Host "  <esp32-tailscale-ip>:$($settings.LISTEN_PORT)" -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "Tip: to stop its Tailscale login from expiring, find $($settings.DEVICE_NAME) at"
+    Write-Host "https://login.tailscale.com/admin/machines and choose Disable key expiry."
+    Write-Host ""
+    Write-Host "If the PC doesn't wake, check that it uses Ethernet and that Wake on LAN"
+    Write-Host "is enabled in its BIOS."
 }
 catch {
     Write-Host ""
