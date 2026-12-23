@@ -373,7 +373,8 @@ try {
         Write-Warn "python was not found on PATH. ESP-IDF may provide its own Python after activation."
     }
 
-    Ensure-EspIdf
+    # Dot-sourced because ESP-IDF defines idf.py as a function in the current scope
+    . Ensure-EspIdf
 
     $idfVersionText = Get-IdfVersionText
     if ($idfVersionText) {
@@ -458,6 +459,9 @@ try {
     Write-Host "Done! ESP32 flashed successfully." -ForegroundColor Green
     Write-Host ""
     Write-Host "Open the serial monitor to see the ESP32 Tailscale IP:"
+    if ($exportScript) {
+        Write-Host "  . '$($exportScript -replace "'", "''")'" -ForegroundColor Cyan
+    }
     Write-Host "  idf.py monitor -p $serialPort" -ForegroundColor Cyan
     Write-Host ""
     Write-Host "Then wake your PC from any Tailscale peer by sending UDP traffic to:"
