@@ -465,11 +465,6 @@ static esp_err_t derp_handshake(ts_t *ml) {
              ciphertext[8], ciphertext[9], ciphertext[10], ciphertext[11],
              ciphertext[12], ciphertext[13], ciphertext[14], ciphertext[15]);
     ESP_LOGI(TAG, "JSON plaintext (%d bytes): %s", (int)json_len, client_info_json);
-    ESP_LOGI(TAG, "Our private key (first 8): %02x%02x%02x%02x%02x%02x%02x%02x",
-             ml->wireguard.private_key[0], ml->wireguard.private_key[1],
-             ml->wireguard.private_key[2], ml->wireguard.private_key[3],
-             ml->wireguard.private_key[4], ml->wireguard.private_key[5],
-             ml->wireguard.private_key[6], ml->wireguard.private_key[7]);
 
     err = derp_send_frame(ml, FRAME_CLIENT_INFO, client_info_frame, frame_len);
     if (err != ESP_OK) {
