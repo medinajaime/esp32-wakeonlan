@@ -173,6 +173,22 @@ static esp_err_t load_or_generate_keys(ts_t *ml) {
     return ESP_OK;
 }
 
+esp_err_t ts_wireguard_erase_keys(void) {
+    nvs_handle_t nvs;
+    esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    ret = nvs_erase_key(nvs, NVS_KEY_WG_PRIVATE);
+    if (ret == ESP_OK) {
+        nvs_erase_key(nvs, NVS_KEY_WG_PUBLIC);
+        ret = nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+    return ret;
+}
+
 /**
  * @brief Convert binary key to base64 string using mbedtls
  */

@@ -2381,6 +2381,15 @@ esp_err_t ts_coordination_register(ts_t *ml) {
         goto cleanup;
     }
 
+    // An expired node key never works again, so log in with a new one
+    if (cJSON_IsTrue(cJSON_GetObjectItem(root, "NodeKeyExpired"))) {
+        ESP_LOGW(TAG, "Node key expired, restarting with a new one");
+        if (ts_wireguard_erase_keys() == ESP_OK) {
+            esp_restart();
+        }
+        ESP_LOGE(TAG, "Could not erase the expired node key");
+    }
+
     // Check if machine needs authorization
     cJSON *auth_url = cJSON_GetObjectItem(root, "AuthURL");
     if (auth_url && cJSON_IsString(auth_url) && strlen(auth_url->valuestring) > 0) {
