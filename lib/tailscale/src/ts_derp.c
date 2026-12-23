@@ -688,10 +688,11 @@ esp_err_t ts_derp_connect(ts_t *ml) {
 
     // Hardcoded mode (default): use configured servers
     ESP_LOGI(TAG, "DERP: Using hardcoded servers");
-    const char *servers[] = {TS_DERP_SERVER, TS_DERP_SERVER_FALLBACK};
+    const char *servers[] = {TS_DERP_SERVER, TS_DERP_SERVER_FALLBACK, TS_DERP_SERVER_FALLBACK_2};
+    const int server_count = sizeof(servers) / sizeof(servers[0]);
     current_derp_port = TS_DERP_PORT;
 
-    for (int server_idx = 0; server_idx < 2; server_idx++) {
+    for (int server_idx = 0; server_idx < server_count; server_idx++) {
         current_derp_server = servers[server_idx];
 
         // Retry each server up to 2 times with backoff
@@ -723,7 +724,7 @@ esp_err_t ts_derp_connect(ts_t *ml) {
             }
         }
 
-        if (server_idx < 1) {
+        if (server_idx < server_count - 1) {
             ESP_LOGW(TAG, "Failed to connect to %s, trying fallback %s",
                      servers[server_idx], servers[server_idx + 1]);
         }
