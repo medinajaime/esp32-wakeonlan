@@ -329,14 +329,15 @@
 
     <h3>Hardware</h3>
     <ul>
-      <li><strong>Any ESP32 board</strong> — NodeMCU-32S, HiLetgo ESP-32S, Espressif DevKitC, or equivalent. No PSRAM required.</li>
+      <li><strong>A board with the original ESP32 chip</strong> — NodeMCU-32S, HiLetgo ESP-32S, Espressif DevKitC, or another one with an ESP-WROOM-32 module. The ESP32-S2, S3, C3 and C6 are not supported.</li>
+      <li><strong>2.4 GHz WiFi</strong> — the ESP32 can't connect to 5 GHz networks.</li>
       <li><strong>USB cable</strong> — for the initial flash only. After that, just 5 V power.</li>
       <li><strong>Target PC</strong> — must have an Ethernet NIC with Wake-on-LAN enabled in BIOS and OS. WiFi NICs generally do not support WoL.</li>
     </ul>
 
     <h3>Software</h3>
     <ul>
-      <li><a href="https://docs.espressif.com/projects/esp-idf/en/latest/esp32/get-started/" target="_blank">ESP-IDF v5.5.3</a> — the setup script will check for it and print install instructions if missing.</li>
+      <li><a href="https://docs.espressif.com/projects/esp-idf/en/latest/esp32/get-started/" target="_blank">ESP-IDF v5.5.3</a> — the setup script can install it for you. It needs a few GB of disk space.</li>
       <li><a href="https://tailscale.com/download" target="_blank">Tailscale</a> — installed and logged in on the machine you'll use to send wake commands.</li>
       <li>A Tailscale account (free tier is fine).</li>
       <li>Python 3 — for the <code>wake-pc</code> script.</li>
@@ -345,7 +346,7 @@
     <h2 id="quickstart">Quick Start</h2>
 
     <div class="callout success">
-      <strong>TL;DR:</strong> Clone the repo, run <code>./scripts/setup.sh</code>, then use <code>python3 scripts/wake-pc &lt;ip&gt;</code> to wake your PC.
+      <strong>TL;DR:</strong> Clone the repo, run <code>./scripts/setup.sh</code> (or <code>.\scripts\setup.ps1</code> on Windows), then use <code>python3 scripts/wake-pc &lt;ip&gt;</code> to wake your PC.
     </div>
 
     <h3>1. Clone the repository</h3>
@@ -353,18 +354,24 @@
 cd esp32-wakeonlan</code></pre>
 
     <h3>2. Run the setup script</h3>
+    <p>Linux:</p>
     <pre><code class="language-bash">./scripts/setup.sh</code></pre>
+    <p>Windows PowerShell:</p>
+    <pre><code class="language-powershell">.\scripts\setup.ps1</code></pre>
+    <p>If Windows blocks the script, run <code>Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass</code> and try again.</p>
     <p>The script will:</p>
     <ul>
-      <li>Check that ESP-IDF is installed (and print install instructions if not)</li>
+      <li>Install ESP-IDF if it is missing</li>
       <li>Prompt for WiFi SSID and password, Tailscale auth key, target PC MAC address, device name, and serial port</li>
       <li>Build the firmware and flash it to the connected ESP32</li>
     </ul>
 
-    <h3>4. Note the Tailscale IP</h3>
-    <p>After flashing, open the serial monitor:</p>
+    <h3>3. Note the Tailscale IP</h3>
+    <p>After flashing, open the serial monitor. On Linux:</p>
     <pre><code class="language-bash">. ~/esp/esp-idf/export.sh
 idf.py monitor -p /dev/ttyUSB0</code></pre>
+    <p>On Windows, in the same PowerShell window and with the COM port you chose during setup:</p>
+    <pre><code class="language-powershell">idf.py monitor -p COM3</code></pre>
     <p>Wait for the banner — it shows the ESP32's Tailscale IP:</p>
     <pre><code>I wol: ╔══════════════════════════════════════════╗
 I wol: ║  ESP32 Wake-on-LAN  —  READY             ║
@@ -372,8 +379,11 @@ I wol: ║  Tailscale IP : 100.126.x.x              ║
 I wol: ║  Listen port  : 9999                     ║
 I wol: ╚══════════════════════════════════════════╝</code></pre>
 
-    <h3>5. Wake your PC</h3>
+    <h3>4. Wake your PC</h3>
+    <p>Linux or macOS:</p>
     <pre><code class="language-bash">python3 scripts/wake-pc 100.126.x.x</code></pre>
+    <p>Windows PowerShell:</p>
+    <pre><code class="language-powershell">python scripts\wake-pc 100.126.x.x</code></pre>
 
     <!-- ── Enable WoL on PC ──────────────────────────── -->
 
@@ -394,6 +404,7 @@ I wol: ╚═══════════════════════�
       <li>Right-click your Ethernet adapter → <strong>Properties</strong></li>
       <li><strong>Power Management</strong> tab → check <em>Allow this device to wake the computer</em></li>
       <li><strong>Advanced</strong> tab → find <em>Wake on Magic Packet</em> → set to <em>Enabled</em></li>
+      <li>If the PC wakes from sleep but not after a shutdown, try turning off <strong>Fast Startup</strong> under Control Panel → Power Options → <em>Choose what the power buttons do</em></li>
     </ol>
 
     <h3>Linux</h3>
@@ -405,9 +416,10 @@ sudo ethtool -s eth0 wol g
 
 # Persist with systemd-networkd: create /etc/systemd/network/10-wol.link
 [Match]
-MACAddress=10:FF:E0:08:CC:4C
+MACAddress=AA:BB:CC:DD:EE:FF
 
 [Link]
+NamePolicy=keep kernel database onboard slot path
 WakeOnLan=magic</code></pre>
 
     <div class="callout warning">
@@ -500,7 +512,7 @@ WakeOnLan=magic</code></pre>
     </ol>
 
     <div class="callout warning">
-      <strong>Note:</strong> The setup script never writes your credentials to any file that could be committed to git. The temporary config is cleaned up immediately after flashing.
+      <strong>Note:</strong> Your WiFi password and auth key are stored in plain text in <code>sdkconfig</code> and <code>build/</code>. Git ignores both, but don't share them.
     </div>
 
     <h2 id="manual-build">Manual Build</h2>
@@ -519,9 +531,12 @@ idf.py build
 # 4. Flash
 idf.py flash -p /dev/ttyUSB0</code></pre>
 
+    <p>To update to a newer version, run <code>git pull</code> and then the setup script again.</p>
+
     <h2 id="serial-monitor">Serial Monitor</h2>
 
-    <pre><code class="language-bash">idf.py monitor -p /dev/ttyUSB0</code></pre>
+    <pre><code class="language-bash">. ~/esp/esp-idf/export.sh
+idf.py monitor -p /dev/ttyUSB0</code></pre>
 
     <p>Expected steady-state output (after ~25 s boot):</p>
     <pre><code>I wol: *** Tailscale CONNECTED ***
@@ -579,8 +594,10 @@ for i in $(seq 1 25); do
 done</code></pre>
 
     <div class="callout">
-      <strong>Note:</strong> The manual <code>nc</code> approach doesn't receive the ACK. Use <code>scripts/wake-pc</code> for reliable confirmation.
+      <strong>Note:</strong> <code>nc</code> prints <code>ok</code> when the ESP32 confirms. <code>scripts/wake-pc</code> stops as soon as that happens.
     </div>
+
+    <p>To wake it from a phone, install Tailscale and any app that can send UDP messages. Send <code>wake</code> to the ESP32's Tailscale IP on port <code>9999</code>.</p>
 
     <!-- ── Architecture ───────────────────────────────── -->
 
@@ -605,15 +622,15 @@ done</code></pre>
     <table>
       <thead><tr><th>State</th><th>What happens</th></tr></thead>
       <tbody>
-        <tr><td><code>REGISTERING</code></td><td>TLS 1.2 HTTPS POST to <code>controlplane.tailscale.com</code>. Sends WireGuard public key + auth key. Receives Tailscale VPN IP (100.x.x.x).</td></tr>
+        <tr><td><code>REGISTERING</code></td><td>Connects to <code>controlplane.tailscale.com</code> on port 80, encrypted with the Noise protocol. Sends WireGuard public key + auth key. Receives Tailscale VPN IP (100.x.x.x).</td></tr>
         <tr><td><code>FETCHING_PEERS</code></td><td>HTTP/2 long-poll (<code>/machine/map</code>). Receives peer list as JSON. cJSON parses it — this is the peak memory moment (~16 KB minimum free heap).</td></tr>
         <tr><td><code>CONFIGURING_WG</code></td><td>Programs wireguard-lwip with each peer's public key and allowed IPs.</td></tr>
         <tr><td><code>CONNECTED</code></td><td>WireGuard is up. Transitions to MONITORING immediately.</td></tr>
-        <tr><td><code>MONITORING</code></td><td>Steady state. Sends WireGuard keepalives. UDP socket accepts triggers. Transitions back to REGISTERING when the coordination server closes the connection (~10–12 s).</td></tr>
+        <tr><td><code>MONITORING</code></td><td>Steady state. Sends WireGuard keepalives. UDP socket accepts triggers. Transitions back to REGISTERING when the connection to the coordination server is lost.</td></tr>
       </tbody>
     </table>
 
-    <p>The <strong>WireGuard netif is never torn down</strong> during a normal coordination reconnect — only if the device enters ERROR state. This means the UDP socket stays valid and can receive triggers even during the ~12-second reconnection window.</p>
+    <p>The <strong>WireGuard netif is never torn down</strong> during a normal coordination reconnect — only if the device enters ERROR state. This means the UDP socket stays valid and can receive triggers even while reconnecting.</p>
 
     <h2 id="wireguard-derp">WireGuard &amp; DERP</h2>
 
@@ -689,10 +706,10 @@ Bytes 6–101 : &lt;target MAC&gt; × 16          (MAC repeated 16 times)</code>
 
     <h2 id="reconnection">Reconnection Behaviour</h2>
 
-    <p>The Tailscale coordination server closes the HTTP/2 long-poll connection every 10–12 seconds. This is normal. When it happens:</p>
+    <p>The connection to the Tailscale coordination server can drop, for example when your internet connection does. When it happens:</p>
     <ol>
       <li>The firmware transitions <code>MONITORING → REGISTERING</code></li>
-      <li>Re-registers and re-fetches the peer list (~12 s total)</li>
+      <li>Registers again and fetches the peer list</li>
       <li>Returns to <code>MONITORING</code></li>
     </ol>
 
@@ -703,16 +720,17 @@ Bytes 6–101 : &lt;target MAC&gt; × 16          (MAC repeated 16 times)</code>
       <li>When coordination comes back up, the socket is refreshed (new WireGuard handshakes + CallMeMaybe to all peers)</li>
     </ul>
 
-    <p>The <code>wake-pc</code> script's 25-second retry window is designed to cover one full reconnect cycle, guaranteeing delivery.</p>
+    <p>The <code>wake-pc</code> script keeps trying for 25 seconds, which is usually enough for one reconnect.</p>
 
     <!-- ── Troubleshooting ────────────────────────────── -->
 
     <h2 id="troubleshooting">Troubleshooting</h2>
 
-    <h3>ESP32 crashes on boot (heap overflow)</h3>
-    <p>Reduce the coordination buffer. In <code>sdkconfig.defaults</code>:</p>
-    <pre><code>CONFIG_TS_COORD_BUFFER_SIZE_KB=12</code></pre>
-    <p>Then delete <code>sdkconfig</code> and rebuild.</p>
+    <h3>ESP32 keeps restarting</h3>
+    <ul>
+      <li>Try another USB cable and power supply. WiFi needs short bursts of power that weak ones can't deliver.</li>
+      <li>Check the serial monitor for the reason, such as a wrong WiFi password</li>
+    </ul>
 
     <h3>Device doesn't appear in Tailscale admin console</h3>
     <ul>
@@ -739,7 +757,7 @@ Bytes 6–101 : &lt;target MAC&gt; × 16          (MAC repeated 16 times)</code>
     </ul>
 
     <h3>DISCO socket errors in serial output</h3>
-    <pre><code>E ml_disco: disco_send_udp4: socket not initialized!</code></pre>
+    <pre><code>E ts_disco: disco_send_udp4: socket not initialized!</code></pre>
     <p>This is non-fatal. DISCO is used for direct UDP path optimisation (bypassing the DERP relay). If it fails, the firmware falls back to DERP, which works reliably for WoL purposes. You can ignore these messages.</p>
 
     <!-- ── Limitations ────────────────────────────────── -->
@@ -755,15 +773,15 @@ Bytes 6–101 : &lt;target MAC&gt; × 16          (MAC repeated 16 times)</code>
         </tr>
         <tr>
           <td>Single target MAC</td>
-          <td>The firmware wakes one pre-configured PC. Supporting multiple targets would require the trigger payload to encode the MAC — a small firmware change.</td>
+          <td>The firmware wakes one pre-configured PC. To wake more PCs, use one ESP32 for each, with its own device name.</td>
         </tr>
         <tr>
           <td>No trigger authentication</td>
           <td>Any device on your Tailscale network can trigger a wake. Use Tailscale ACL rules to restrict access if needed.</td>
         </tr>
         <tr>
-          <td>Coordination reconnects every ~12 s</td>
-          <td>The Tailscale coordination server closes the long-poll HTTP/2 connection frequently. This is a server-side behaviour; the device handles it gracefully.</td>
+          <td>10 Tailscale devices</td>
+          <td>The ESP32 talks to at most 10 devices. On a larger network, some of them may not be able to wake the PC.</td>
         </tr>
         <tr>
           <td>No PSRAM support</td>

@@ -442,14 +442,14 @@
       <div><span class="t-ok">✓</span> <span class="t-out">Found ESP-IDF at: ~/esp/esp-idf</span></div>
       <div><span class="t-out">  WiFi SSID:          </span><span class="t-cyan">MyHomeNetwork</span></div>
       <div><span class="t-out">  Tailscale Auth Key: </span><span class="t-cyan">tskey-auth-●●●●●</span></div>
-      <div><span class="t-out">  Target PC MAC:      </span><span class="t-cyan">10:FF:E0:08:CC:4C</span></div>
+      <div><span class="t-out">  Target PC MAC:      </span><span class="t-cyan">AA:BB:CC:DD:EE:FF</span></div>
       <div class="t-out">  Building... ██████████████████ 100%</div>
       <div class="t-out">  Flashing... ██████████████████ 100%</div>
       <div><span class="t-ok">✓</span> <span class="t-out">Done! ESP32 Tailscale IP: </span><span class="t-cyan">100.x.x.x</span></div>
       <br>
       <div><span class="t-prompt">$</span> <span class="t-cmd">wake-pc 100.x.x.x</span></div>
       <div class="t-out">  Waking PC via ESP32 (100.x.x.x:9999) ...</div>
-      <div><span class="t-ok">✓</span> <span class="t-out">Done! Magic packet sent (attempt 7).</span> <span class="cursor"></span></div>
+      <div><span class="t-ok">✓</span> <span class="t-out">Done! ESP32 confirmed (attempt 1).</span> <span class="cursor"></span></div>
     </div>
   </div>
 </section>
@@ -541,13 +541,13 @@
   <div class="container">
     <div class="section-label fade-in">Hardware</div>
     <h2 class="section-title fade-in">Everything you need</h2>
-    <p class="section-sub fade-in">Any ESP32 works. No PSRAM required.</p>
+    <p class="section-sub fade-in">A board with the original ESP32 chip is enough.</p>
     <div class="hardware-grid">
       <div class="hw-item fade-in">
         <div class="hw-icon">🔌</div>
         <div>
-          <div class="hw-name">NodeMCU-32S or any ESP32</div>
-          <div class="hw-note">No PSRAM needed. HiLetgo, Espressif DevKitC, or any generic ESP32 board works.</div>
+          <div class="hw-name">NodeMCU-32S or similar</div>
+          <div class="hw-note">Any board with an ESP-WROOM-32 module. The ESP32-S2, S3, C3 and C6 are not supported. Needs 2.4 GHz WiFi.</div>
           <div class="hw-price">~$5 on Amazon</div>
         </div>
       </div>
@@ -594,7 +594,11 @@ cd esp32-wakeonlan</code></pre>
         <div class="qs-num">2</div>
         <div>
           <div class="qs-label">Run the setup script</div>
-          <pre><code class="language-bash">./scripts/setup.sh</code></pre>
+          <pre><code class="language-bash"># Linux
+./scripts/setup.sh
+
+# Windows PowerShell
+.\scripts\setup.ps1</code></pre>
           <p style="margin-top:10px; font-size:0.85rem; color:var(--muted);">
             The script prompts for your WiFi credentials, Tailscale auth key, and target PC MAC address — then builds and flashes automatically.
           </p>
@@ -605,9 +609,13 @@ cd esp32-wakeonlan</code></pre>
         <div class="qs-num">3</div>
         <div>
           <div class="qs-label">Wake your PC from anywhere</div>
-          <pre><code class="language-bash">python3 scripts/wake-pc 100.x.x.x  # ESP32 Tailscale IP</code></pre>
+          <pre><code class="language-bash"># Linux or macOS
+python3 scripts/wake-pc 100.x.x.x
+
+# Windows PowerShell
+python scripts\wake-pc 100.x.x.x</code></pre>
           <p style="margin-top:10px; font-size:0.85rem; color:var(--muted);">
-            The ESP32 Tailscale IP is shown at the end of setup and in the Tailscale admin console under the device name <code>esp32-wol</code>.
+            Find the ESP32's Tailscale IP in the <a href="https://login.tailscale.com/admin/machines" target="_blank">Tailscale admin console</a> under the device name <code>esp32-wol</code>.
           </p>
         </div>
       </div>
