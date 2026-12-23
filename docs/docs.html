@@ -404,6 +404,7 @@ I wol: ╚═══════════════════════�
       <li>Right-click your Ethernet adapter → <strong>Properties</strong></li>
       <li><strong>Power Management</strong> tab → check <em>Allow this device to wake the computer</em></li>
       <li><strong>Advanced</strong> tab → find <em>Wake on Magic Packet</em> → set to <em>Enabled</em></li>
+      <li>If the PC wakes from sleep but not after a shutdown, try turning off <strong>Fast Startup</strong> under Control Panel → Power Options → <em>Choose what the power buttons do</em></li>
     </ol>
 
     <h3>Linux</h3>
@@ -530,9 +531,12 @@ idf.py build
 # 4. Flash
 idf.py flash -p /dev/ttyUSB0</code></pre>
 
+    <p>To update to a newer version, run <code>git pull</code> and then the setup script again.</p>
+
     <h2 id="serial-monitor">Serial Monitor</h2>
 
-    <pre><code class="language-bash">idf.py monitor -p /dev/ttyUSB0</code></pre>
+    <pre><code class="language-bash">. ~/esp/esp-idf/export.sh
+idf.py monitor -p /dev/ttyUSB0</code></pre>
 
     <p>Expected steady-state output (after ~25 s boot):</p>
     <pre><code>I wol: *** Tailscale CONNECTED ***
@@ -592,6 +596,8 @@ done</code></pre>
     <div class="callout">
       <strong>Note:</strong> <code>nc</code> prints <code>ok</code> when the ESP32 confirms. <code>scripts/wake-pc</code> stops as soon as that happens.
     </div>
+
+    <p>To wake it from a phone, install Tailscale and any app that can send UDP messages. Send <code>wake</code> to the ESP32's Tailscale IP on port <code>9999</code>.</p>
 
     <!-- ── Architecture ───────────────────────────────── -->
 
@@ -767,7 +773,7 @@ Bytes 6–101 : &lt;target MAC&gt; × 16          (MAC repeated 16 times)</code>
         </tr>
         <tr>
           <td>Single target MAC</td>
-          <td>The firmware wakes one pre-configured PC. Supporting multiple targets would require the trigger payload to encode the MAC — a small firmware change.</td>
+          <td>The firmware wakes one pre-configured PC. To wake more PCs, use one ESP32 for each, with its own device name.</td>
         </tr>
         <tr>
           <td>No trigger authentication</td>
