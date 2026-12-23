@@ -61,6 +61,7 @@ typedef struct {
 } derp_queued_packet_t;
 
 static derp_queued_packet_t derp_packet_queue[DERP_QUEUE_SIZE];
+static portMUX_TYPE derp_queue_lock = portMUX_INITIALIZER_UNLOCKED;
 static ts_t *queued_ml_ctx = NULL;
 
 /* NVS keys for persistent storage */
@@ -805,27 +806,9 @@ static err_t wg_derp_output_callback(const uint8_t *peer_public_key, const uint8
             return ERR_MEM;
         }
 
-        // RATE LIMITING: Prevent handshake spam that congests DERP socket
-        // WireGuard retries handshakes every 5 seconds, but we might get called
-        // multiple times per retry. Limit to 1 packet per peer per 500ms.
-        static uint64_t last_queue_time[DERP_QUEUE_SIZE] = {0};
-        static uint8_t last_peer_key[DERP_QUEUE_SIZE][4] = {{0}};  // First 4 bytes of peer key
-
-        uint64_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-
-        // Check if we recently queued a packet for this peer
-        for (int i = 0; i < DERP_QUEUE_SIZE; i++) {
-            if (memcmp(last_peer_key[i], peer_public_key, 4) == 0) {
-                if (now_ms - last_queue_time[i] < 500) {
-                    // Silently drop - we just sent one
-                    ESP_LOGD(TAG, "DERP queue rate-limited for peer %02x%02x...",
-                             peer_public_key[0], peer_public_key[1]);
-                    return ERR_OK;
-                }
-            }
-        }
-
-        // Find a free slot in the queue
+        // Find a free slot in the queue. Several tasks can get here at once.
+        int slot = -1;
+        taskENTER_CRITICAL(&derp_queue_lock);
         for (int i = 0; i < DERP_QUEUE_SIZE; i++) {
             if (!derp_packet_queue[i].pending) {
                 memcpy(derp_packet_queue[i].peer_pubkey, peer_public_key, 32);
@@ -833,15 +816,16 @@ static err_t wg_derp_output_callback(const uint8_t *peer_public_key, const uint8
                 derp_packet_queue[i].len = len;
                 derp_packet_queue[i].pending = true;
                 queued_ml_ctx = ml;
-
-                // Record for rate limiting
-                memcpy(last_peer_key[i], peer_public_key, 4);
-                last_queue_time[i] = now_ms;
-
-                ESP_LOGD(TAG, "DERP output queued (slot %d): %u bytes",
-                         i, (unsigned int)len);
-                return ERR_OK;
+                slot = i;
+                break;
             }
+        }
+        taskEXIT_CRITICAL(&derp_queue_lock);
+
+        if (slot >= 0) {
+            ESP_LOGD(TAG, "DERP output queued (slot %d): %u bytes",
+                     slot, (unsigned int)len);
+            return ERR_OK;
         }
 
         ESP_LOGW(TAG, "DERP queue full, dropping packet");
