@@ -373,7 +373,6 @@ void app_main(void)
     if (!ml) {
         ESP_LOGE(TAG, "Tailscale init failed — likely out of memory");
         ESP_LOGE(TAG, "Free heap: %lu B", (unsigned long)esp_get_free_heap_size());
-        ESP_LOGE(TAG, "Try reducing CONFIG_TS_COORD_BUFFER_SIZE_KB to 16");
         return;
     }
 
