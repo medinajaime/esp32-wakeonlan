@@ -284,6 +284,7 @@ ask_settings() {
 
 settings_are_valid() {
   local valid=true
+  TARGET_MAC=${TARGET_MAC//-/:}  # Windows shows it with dashes
   [[ -n "$WIFI_SSID" ]] || { err "WiFi SSID cannot be empty."; valid=false; }
   [[ -n "$TS_KEY" ]] || { err "Tailscale auth key cannot be empty."; valid=false; }
   if [[ ! "$TARGET_MAC" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
