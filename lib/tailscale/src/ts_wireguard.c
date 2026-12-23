@@ -244,7 +244,6 @@ esp_err_t ts_wireguard_init(ts_t *ml) {
     }
 
     ESP_LOGI(TAG, "WireGuard and Disco keys ready");
-    ESP_LOGD(TAG, "Private key (first 8 chars): %.8s...", ml->wireguard.private_key_b64);
 
     // Allocate lwIP netif structure
     // IMPORTANT: Use calloc() to zero-initialize all fields, including:
@@ -270,7 +269,6 @@ esp_err_t ts_wireguard_init(ts_t *ml) {
     // and interpreting it as an esp_netif structure.
 
     ESP_LOGI(TAG, "Pre-initializing WireGuard netif...");
-    ESP_LOGD(TAG, "WireGuard private key (base64): %s", ml->wireguard.private_key_b64);
     ESP_LOGD(TAG, "WireGuard listen port: %d", wg_init.listen_port);
 
     ((struct netif *)ml->wireguard.netif)->state = &wg_init;
