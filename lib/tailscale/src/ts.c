@@ -80,19 +80,11 @@ const char *ts_state_to_str(ts_state_t state) {
 }
 
 uint8_t ts_peer_find_by_vpn_ip(const ts_t *ml, uint32_t vpn_ip) {
-    uint8_t last_byte = vpn_ip & 0xFF;
-    if (last_byte >= TS_PEER_MAP_SIZE) {
-        return 0xFF;  // Invalid
-    }
-
-    uint8_t idx = ml->peer_map[last_byte];
-    if (idx >= ml->peer_count) {
-        return 0xFF;  // Not found
-    }
-
-    // Verify match
-    if (ml->peers[idx].vpn_ip == vpn_ip) {
-        return idx;
+    // peer_map holds WireGuard slots, which can differ from the index in ml->peers
+    for (uint8_t i = 0; i < ml->peer_count; i++) {
+        if (ml->peers[i].vpn_ip == vpn_ip) {
+            return i;
+        }
     }
 
     return 0xFF;  // Not found

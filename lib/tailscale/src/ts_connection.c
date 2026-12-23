@@ -163,6 +163,8 @@ void ts_state_machine(ts_t *ml) {
                 ESP_LOGI(TAG, "Now adding peers...");
             }
 
+            ts_wireguard_remove_old_peers(ml);
+
             // Add peers to WireGuard (handshakes will use DERP)
             for (uint8_t i = 0; i < ml->peer_count; i++) {
                 esp_err_t ret = ts_wireguard_add_peer(ml, &ml->peers[i]);

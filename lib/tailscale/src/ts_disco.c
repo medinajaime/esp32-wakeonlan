@@ -27,6 +27,11 @@
 
 static const char *TAG = "ts_disco";
 
+// WireGuard slots can differ from the index in ml->peers
+static uint8_t wg_slot(const ts_t *ml, const ts_peer_t *peer) {
+    return ml->peer_map[peer->vpn_ip & 0xFF];
+}
+
 /* DISCO protocol constants */
 #define DISCO_MAGIC             "TS\xf0\x9f\x92\xac"  // "TS💬" (6 bytes)
 #define DISCO_MAGIC_LEN         6
@@ -692,10 +697,10 @@ static esp_err_t disco_process_packet(ts_t *ml, const uint8_t *packet, size_t le
 
                             ip_addr_t dummy_ip;
                             u16_t dummy_port;
-                            err_t up_err = wireguardif_peer_is_up((struct netif *)ml->wireguard.netif, peer_idx, &dummy_ip, &dummy_port);
+                            err_t up_err = wireguardif_peer_is_up((struct netif *)ml->wireguard.netif, wg_slot(ml, peer), &dummy_ip, &dummy_port);
 
                             if (up_err != ERR_OK) {
-                                err_t wg_err = wireguardif_connect_derp((struct netif *)ml->wireguard.netif, peer_idx);
+                                err_t wg_err = wireguardif_connect_derp((struct netif *)ml->wireguard.netif, wg_slot(ml, peer));
                                 if (wg_err == ERR_OK) {
                                     ESP_LOGD(TAG, "WG DERP handshake initiated for peer %d", peer_idx);
                                 } else {
@@ -760,10 +765,10 @@ static esp_err_t disco_process_packet(ts_t *ml, const uint8_t *packet, size_t le
 
                         ip_addr_t dummy_ip;
                         u16_t dummy_port;
-                        err_t up_err = wireguardif_peer_is_up((struct netif *)ml->wireguard.netif, peer_idx, &dummy_ip, &dummy_port);
+                        err_t up_err = wireguardif_peer_is_up((struct netif *)ml->wireguard.netif, wg_slot(ml, peer), &dummy_ip, &dummy_port);
 
                         if (up_err != ERR_OK) {
-                            wireguardif_connect_derp((struct netif *)ml->wireguard.netif, peer_idx);
+                            wireguardif_connect_derp((struct netif *)ml->wireguard.netif, wg_slot(ml, peer));
                         }
                     }
                 }
@@ -1351,7 +1356,7 @@ esp_err_t ts_disco_update_paths(ts_t *ml) {
             // Reset WG peer endpoint to 0.0.0.0:0 so packets go via DERP callback
             if (!peer->using_derp && ml->wireguard.netif) {
                 extern err_t wireguardif_connect_derp(struct netif *netif, u8_t peer_index);
-                err_t err = wireguardif_connect_derp((struct netif *)ml->wireguard.netif, i);
+                err_t err = wireguardif_connect_derp((struct netif *)ml->wireguard.netif, wg_slot(ml, peer));
                 if (err == ERR_OK) {
                     ESP_LOGI(TAG, "Peer %d WG endpoint reset to DERP", i);
                 }

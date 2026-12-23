@@ -300,6 +300,7 @@ int ts_disco_get_socket(void);  // Get DISCO socket fd for magicsock mode
 esp_err_t ts_wireguard_init(ts_t *ml);
 esp_err_t ts_wireguard_deinit(ts_t *ml);
 esp_err_t ts_wireguard_add_peer(ts_t *ml, const ts_peer_t *peer);
+void ts_wireguard_remove_old_peers(ts_t *ml);  // Forget peers that are not in ml->peers
 esp_err_t ts_wireguard_update_endpoint(ts_t *ml, uint32_t vpn_ip,
                                                uint32_t endpoint_ip, uint16_t endpoint_port);
 esp_err_t ts_wireguard_trigger_handshake(ts_t *ml, uint32_t vpn_ip);
