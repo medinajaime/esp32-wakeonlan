@@ -345,7 +345,7 @@
     <h2 id="quickstart">Quick Start</h2>
 
     <div class="callout success">
-      <strong>TL;DR:</strong> Clone the repo, run <code>./scripts/setup.sh</code>, then use <code>python3 scripts/wake-pc &lt;ip&gt;</code> to wake your PC.
+      <strong>TL;DR:</strong> Clone the repo, run <code>./scripts/setup.sh</code> (or <code>.\scripts\setup.ps1</code> on Windows), then use <code>python3 scripts/wake-pc &lt;ip&gt;</code> to wake your PC.
     </div>
 
     <h3>1. Clone the repository</h3>
@@ -353,7 +353,11 @@
 cd esp32-wakeonlan</code></pre>
 
     <h3>2. Run the setup script</h3>
+    <p>Linux:</p>
     <pre><code class="language-bash">./scripts/setup.sh</code></pre>
+    <p>Windows PowerShell:</p>
+    <pre><code class="language-powershell">.\scripts\setup.ps1</code></pre>
+    <p>If Windows blocks the script, run <code>Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass</code> and try again.</p>
     <p>The script will:</p>
     <ul>
       <li>Check that ESP-IDF is installed (and print install instructions if not)</li>
@@ -362,9 +366,11 @@ cd esp32-wakeonlan</code></pre>
     </ul>
 
     <h3>4. Note the Tailscale IP</h3>
-    <p>After flashing, open the serial monitor:</p>
+    <p>After flashing, open the serial monitor. On Linux:</p>
     <pre><code class="language-bash">. ~/esp/esp-idf/export.sh
 idf.py monitor -p /dev/ttyUSB0</code></pre>
+    <p>On Windows, in the same PowerShell window and with the COM port you chose during setup:</p>
+    <pre><code class="language-powershell">idf.py monitor -p COM3</code></pre>
     <p>Wait for the banner — it shows the ESP32's Tailscale IP:</p>
     <pre><code>I wol: ╔══════════════════════════════════════════╗
 I wol: ║  ESP32 Wake-on-LAN  —  READY             ║
@@ -373,7 +379,10 @@ I wol: ║  Listen port  : 9999                     ║
 I wol: ╚══════════════════════════════════════════╝</code></pre>
 
     <h3>5. Wake your PC</h3>
+    <p>Linux or macOS:</p>
     <pre><code class="language-bash">python3 scripts/wake-pc 100.126.x.x</code></pre>
+    <p>Windows PowerShell:</p>
+    <pre><code class="language-powershell">python scripts\wake-pc 100.126.x.x</code></pre>
 
     <!-- ── Enable WoL on PC ──────────────────────────── -->
 

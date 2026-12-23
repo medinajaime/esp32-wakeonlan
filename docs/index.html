@@ -594,7 +594,11 @@ cd esp32-wakeonlan</code></pre>
         <div class="qs-num">2</div>
         <div>
           <div class="qs-label">Run the setup script</div>
-          <pre><code class="language-bash">./scripts/setup.sh</code></pre>
+          <pre><code class="language-bash"># Linux
+./scripts/setup.sh
+
+# Windows PowerShell
+.\scripts\setup.ps1</code></pre>
           <p style="margin-top:10px; font-size:0.85rem; color:var(--muted);">
             The script prompts for your WiFi credentials, Tailscale auth key, and target PC MAC address — then builds and flashes automatically.
           </p>
@@ -605,7 +609,11 @@ cd esp32-wakeonlan</code></pre>
         <div class="qs-num">3</div>
         <div>
           <div class="qs-label">Wake your PC from anywhere</div>
-          <pre><code class="language-bash">python3 scripts/wake-pc 100.x.x.x  # ESP32 Tailscale IP</code></pre>
+          <pre><code class="language-bash"># Linux or macOS
+python3 scripts/wake-pc 100.x.x.x
+
+# Windows PowerShell
+python scripts\wake-pc 100.x.x.x</code></pre>
           <p style="margin-top:10px; font-size:0.85rem; color:var(--muted);">
             The ESP32 Tailscale IP is shown at the end of setup and in the Tailscale admin console under the device name <code>esp32-wol</code>.
           </p>
