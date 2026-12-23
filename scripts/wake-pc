@@ -109,13 +109,14 @@ examples:
                 sys.exit(0)
         except socket.timeout:
             pass  # no ACK yet — keep sending
+        except ConnectionResetError:
+            time.sleep(1)  # Windows reports an unreachable port this way
 
-    # Sent for the full window — ESP32 should have received at least one trigger.
-    # ACK didn't arrive (DERP path back may not be symmetric) but WoL was likely sent.
     sock.close()
-    print(f"Sent {attempt} trigger(s) over {args.timeout} s.")
-    print("Check your PC — it should be waking up.")
-    print("(No ACK received, but that may be a DERP routing limitation.)")
+    print(f"No answer from the ESP32 after {attempt} tries in {args.timeout} s.", file=sys.stderr)
+    print("Your PC may still wake up. If it doesn't, check that the ESP32 is online", file=sys.stderr)
+    print("in the Tailscale admin console and that its IP is correct.", file=sys.stderr)
+    sys.exit(1)
 
 
 if __name__ == "__main__":
