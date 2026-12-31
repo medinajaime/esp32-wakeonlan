@@ -39,6 +39,7 @@ extern "C" {
 // Note: Lower values = more responsive but more CPU/heat. Higher = cooler but slower response.
 #define TS_COORD_POLL_INTERVAL_MS  50   // 50ms = 20Hz polling (reduced from 100Hz for thermal stability)
 #define TS_COORD_PING_INTERVAL_MS  5000 // 5 seconds between HTTP/2 PINGs
+#define TS_COORD_SILENCE_MS        60000 // Reconnect if the server answers no PING for this long
 
 /* ============================================================================
  * Internal Constants
@@ -110,6 +111,7 @@ typedef struct {
     bool goaway_received;                          ///< Server sent GOAWAY, need to reconnect
     uint8_t reconnect_attempts;                    ///< Number of reconnect attempts
     uint32_t next_stream_id;                       ///< Next HTTP/2 stream ID (odd numbers: 1, 3, 5, ...)
+    uint32_t longpoll_stream_id;                   ///< Stream that carries the long-poll updates
 
     // Registration info
     uint32_t node_id;                              ///< Our node ID
@@ -127,6 +129,8 @@ typedef struct {
     uint8_t *psram_buffer;                         ///< 64KB buffer in PSRAM for large MapResponses
     volatile bool poll_task_running;               ///< Flag to signal task to stop
     volatile bool connection_error;                ///< Flag set by poll task when connection fails
+    bool peers_skipped;                            ///< The last login had devices we could not add
+    volatile bool new_device_seen;                 ///< Flag set by poll task when an unknown device appears
     volatile uint32_t frames_processed;            ///< Counter for frames processed by poll task
 } ts_coordination_t;
 
@@ -296,6 +300,7 @@ int ts_disco_get_socket(void);  // Get DISCO socket fd for magicsock mode
 esp_err_t ts_wireguard_init(ts_t *ml);
 esp_err_t ts_wireguard_deinit(ts_t *ml);
 esp_err_t ts_wireguard_add_peer(ts_t *ml, const ts_peer_t *peer);
+void ts_wireguard_remove_old_peers(ts_t *ml);  // Forget peers that are not in ml->peers
 esp_err_t ts_wireguard_update_endpoint(ts_t *ml, uint32_t vpn_ip,
                                                uint32_t endpoint_ip, uint16_t endpoint_port);
 esp_err_t ts_wireguard_trigger_handshake(ts_t *ml, uint32_t vpn_ip);

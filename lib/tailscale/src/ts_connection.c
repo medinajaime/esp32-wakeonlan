@@ -5,6 +5,7 @@
 
 #include "ts_internal.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <string.h>
@@ -49,9 +50,22 @@ void ts_set_state(ts_t *ml, ts_state_t new_state) {
  * State Machine
  * ========================================================================== */
 
+/* Failed logins in a row, not counting network errors. Slows down the retries. */
+static uint8_t login_failures = 0;
+
 void ts_state_machine(ts_t *ml) {
     uint64_t now_ms = ts_get_time_ms();
     uint64_t time_in_state = now_ms - ml->state_enter_time_ms;
+
+    // Last resort for anything the retries below can't fix, such as low memory.
+    // Not while the relay is connected, as waking the PC may still work.
+    static uint64_t last_online_ms = 0;
+    if (ml->state == TS_STATE_IDLE || (ml->state == TS_STATE_MONITORING && time_in_state > 60000)) {
+        last_online_ms = now_ms;
+    } else if (now_ms - last_online_ms > TS_OFFLINE_RESTART_MS && !ml->derp.connected) {
+        ESP_LOGE(TAG, "Could not stay logged in for an hour, restarting...");
+        esp_restart();
+    }
 
     switch (ml->state) {
         case TS_STATE_IDLE:
@@ -59,10 +73,11 @@ void ts_state_machine(ts_t *ml) {
             break;
 
         case TS_STATE_REGISTERING: {
-            // Rate limit registration attempts to prevent socket exhaustion
-            // Only try once per second, not every 100ms update cycle
+            // Retry every 5 s while the internet is down, and up to every 5 min if
+            // the server keeps refusing us. The rest of the setup stays valid meanwhile.
             static uint64_t last_reg_attempt = 0;
-            if (now_ms - last_reg_attempt < 1000) {
+            uint32_t delay_ms = TS_RECONNECT_DELAY_MS << (login_failures < 6 ? login_failures : 6);
+            if (last_reg_attempt != 0 && now_ms - last_reg_attempt < delay_ms) {
                 break;  // Wait before next attempt
             }
             last_reg_attempt = now_ms;
@@ -79,10 +94,8 @@ void ts_state_machine(ts_t *ml) {
                 // Send MapRequest IMMEDIATELY after registration to keep connection alive
                 // DERPRegion will be 0 initially, we'll update later
                 ts_set_state(ml, TS_STATE_FETCHING_PEERS);
-            } else if (time_in_state > 30000) {
-                // Timeout after 30 seconds (increased from 10s to allow more retries)
-                ESP_LOGE(TAG, "Registration timeout");
-                ts_set_state(ml, TS_STATE_ERROR);
+            } else if (ret == ESP_ERR_INVALID_RESPONSE && login_failures < 6) {
+                login_failures++;
             }
             break;
         }
@@ -122,10 +135,14 @@ void ts_state_machine(ts_t *ml) {
             if (ret == ESP_OK) {
                 ESP_LOGI(TAG, "Fetched %d peers", ml->peer_count);
                 ts_set_state(ml, TS_STATE_CONFIGURING_WG);
-            } else if (time_in_state > 30000) {
-                // Timeout after 30 seconds (longer for Stream=true mode)
-                ESP_LOGE(TAG, "Peer fetch timeout");
-                ts_set_state(ml, TS_STATE_ERROR);
+            } else {
+                // The session is unusable after a failed fetch, so log in again
+                ESP_LOGW(TAG, "Peer fetch failed: %d, logging in again", ret);
+                ts_coordination_handle_key_rotation(ml);
+                if (login_failures < 6) {
+                    login_failures++;
+                }
+                ts_set_state(ml, TS_STATE_REGISTERING);
             }
             break;
         }
@@ -138,7 +155,7 @@ void ts_state_machine(ts_t *ml) {
                 static bool derp_connect_started = false;
                 if (!derp_connect_started) {
                     ESP_LOGI(TAG, "Connecting to DERP relay FIRST (for reliable handshakes)...");
-                    ts_derp_connect(ml);
+                    ts_derp_reconnect(ml);  // Also frees what a dropped connection left behind
                     derp_connect_started = true;
                 }
                 // Wait for DERP to connect before adding peers
@@ -156,6 +173,8 @@ void ts_state_machine(ts_t *ml) {
                 vTaskDelay(pdMS_TO_TICKS(500));  // Give TLS socket time to stabilize
                 ESP_LOGI(TAG, "Now adding peers...");
             }
+
+            ts_wireguard_remove_old_peers(ml);
 
             // Add peers to WireGuard (handshakes will use DERP)
             for (uint8_t i = 0; i < ml->peer_count; i++) {
@@ -202,9 +221,16 @@ void ts_state_machine(ts_t *ml) {
                 last_alive_log = now_ms;
             }
 
+            if (time_in_state > 60000) {
+                login_failures = 0;
+            }
+
             // === Dual-Core Fix: Check for errors from the Core 1 poll task ===
             if (ts_coordination_check_error(ml)) {
                 ESP_LOGW(TAG, "Core 1 poll task detected connection error, reconnecting...");
+                if (time_in_state < 60000 && login_failures < 6) {
+                    login_failures++;
+                }
                 ts_coordination_stop_poll_task(ml);
 
                 // Close the stale socket and mark for reconnection
@@ -260,6 +286,18 @@ void ts_state_machine(ts_t *ml) {
                 break;
             }
 
+            // Only a login fetches the device list, so log in again when there is a new device
+            static uint64_t last_device_login = 0;
+            if (ml->coordination.new_device_seen && time_in_state > 10000 &&
+                (last_device_login == 0 || now_ms - last_device_login > 120000)) {
+                ESP_LOGI(TAG, "New device on the network, logging in again to add it");
+                last_device_login = now_ms;
+                ts_coordination_stop_poll_task(ml);
+                ts_coordination_handle_key_rotation(ml);
+                ts_set_state(ml, TS_STATE_REGISTERING);
+                break;
+            }
+
             // Check session health periodically
             esp_err_t session_ret = ts_coordination_check_session(ml);
             if (session_ret != ESP_OK) {
@@ -281,7 +319,7 @@ void ts_state_machine(ts_t *ml) {
                     if (ret == ESP_ERR_INVALID_STATE) {
                         ts_coordination_stop_poll_task(ml);
                         ts_coordination_handle_key_rotation(ml);
-                        ts_set_state(ml, TS_STATE_ERROR);
+                        ts_set_state(ml, TS_STATE_REGISTERING);
                         break;
                     }
                 }
@@ -343,8 +381,8 @@ void ts_state_machine(ts_t *ml) {
                     static uint64_t last_derp_retry = 0;
                     if (now_ms - last_derp_retry >= 10000) {  // Retry every 10s
                         ESP_LOGW(TAG, "DERP disconnected, attempting reconnect...");
-                        ts_derp_connect(ml);
-                        last_derp_retry = now_ms;
+                        ts_derp_reconnect(ml);
+                        last_derp_retry = ts_get_time_ms();  // An attempt can take over a minute
                     }
                 }
             }
