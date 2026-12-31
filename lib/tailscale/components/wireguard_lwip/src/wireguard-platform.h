@@ -61,6 +61,9 @@ void wireguard_random_bytes(void *bytes, size_t size);
 // The remote end of the Wireguard tunnel will use this value in handshake replay detection
 void wireguard_tai64n_now(uint8_t *output);
 
+// Set how many times the device has booted, so timestamps keep increasing after a reboot
+void wireguard_set_boot_count(uint32_t boots);
+
 // Is the system under load - i.e. should we generate cookie reply message in response to initiation messages
 bool wireguard_is_under_load();
 

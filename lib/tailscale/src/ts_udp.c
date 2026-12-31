@@ -516,12 +516,7 @@ esp_err_t ts_udp_recv(ts_udp_socket_t *sock, uint32_t *src_ip,
             return ESP_ERR_TIMEOUT;
         }
 
-        // Process Tailscale state machine while waiting (essential for DERP/WG)
-        if (sock->ml) {
-            ts_update(sock->ml);
-        }
-
-        // Brief delay
+        // Packets arrive through ts_update(), which only the main task may call
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
