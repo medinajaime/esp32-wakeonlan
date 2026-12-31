@@ -17,8 +17,8 @@ menu "Wake-on-LAN Configuration"
         default "tskey-auth-XXXXXXXXXXXXXXXX-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
         help
             Auth key from https://login.tailscale.com/admin/settings/keys
-            Tip: generate a reusable ephemeral key so the device does not
-            linger in your admin panel when offline.
+            Tip: generate a reusable key and leave Ephemeral off, or the device
+            is removed from your network when it goes offline.
 
     config WOL_DEVICE_NAME
         string "Tailscale Device Name"
